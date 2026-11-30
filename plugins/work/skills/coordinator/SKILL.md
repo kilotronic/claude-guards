@@ -26,7 +26,7 @@ changes land alone, its design-review skill, and how its questions to the owner 
 ```bash
 git -C <main checkout> pull --ff-only
 "${CLAUDE_PLUGIN_ROOT}/scripts/next-item" --list   # the order, the claims, stale claims
-gh pr list --state open --json number,title,headRefName,isDraft,updatedAt,author,autoMergeRequest,mergeable
+gh pr list --state open --json number,title,headRefName,isDraft,createdAt,updatedAt,author,autoMergeRequest,mergeable
 gh run list --limit 100 --json status,headBranch,createdAt
 ```
 
@@ -109,6 +109,8 @@ Notifications and `SendMessage` replies wake you; otherwise schedule one wake 20
   skill's M2 and M4 steps (confirm it landed, clean up). A red check or a conflict goes back to a worker as a new brief; never fix it here;
 - a pull request the census shows `CONFLICTING` goes back to its worker to rebase, or, if its worker has
   ended, to a new worker as its item;
+- a pull request open more than 2 hours: find what holds it (a red check, a conflict, auto-merge never armed,
+  a review not started, a worker that ended) and give it to a worker to land, or tell the person if it waits on them;
 - a worker silent, with no worktree activity for an hour, gets one `SendMessage`. Still silent and nothing
   running on its machine: tell the person, and with their OK drop its claim by closing its pull request;
 - a lane stopped by a usage limit resumes on the same model, by `SendMessage` or
