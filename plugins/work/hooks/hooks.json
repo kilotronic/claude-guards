@@ -18,6 +18,11 @@
         "hooks": [
           {
             "type": "command",
+            "command": "cat \"${CLAUDE_PLUGIN_ROOT}/RULES.md\"",
+            "timeout": 10
+          },
+          {
+            "type": "command",
             "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/scripts-on-path.py\"",
             "timeout": 10
           }

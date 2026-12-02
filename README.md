@@ -4,7 +4,7 @@ Two [Claude Code](https://code.claude.com) plugins for agents working in a repos
 
 - **guards**: hooks that stop risky git, GitHub and shell commands before an agent runs them. Each refusal says
   why and what to do instead, so the agent can fix its own command and carry on.
-- **work**: the `next-item` command, which answers "what should I work on next?" from what the repo states in
+- **work**: working rules for agents, loaded at session start ([`RULES.md`](plugins/work/RULES.md)); the `next-item` command, which answers "what should I work on next?" from what the repo states in
   writing; the skills that claim an item, build it and land it (`pr` opens the pull request and has a fresh
   agent review it, and `pr-batch` lands several of your own as one); `coordinator`, which makes one session assign the work to
   other agents; `long-loops` and `add-knowledge`; hooks
@@ -108,6 +108,22 @@ file in `~/.config` is not read either. If no file is found, or the one found ca
 stays on.
 
 ## The work plugin
+
+**Working rules.** A SessionStart hook prints [`plugins/work/RULES.md`](plugins/work/RULES.md) into every session,
+including after a compaction: how to communicate, change code, review, branch and delegate. A repository's own
+CLAUDE.md or AGENTS.md takes precedence. To give everyone who works in a repository these rules, including cloud
+sessions, enable the plugin in the repository's `.claude/settings.json`:
+
+```json
+{
+  "extraKnownMarketplaces": {
+    "claude-guards": {
+      "source": { "source": "github", "repo": "kilotronic/claude-guards" }
+    }
+  },
+  "enabledPlugins": { "guards@claude-guards": true, "work@claude-guards": true }
+}
+```
 
 `next-item` reads the repo's working copy, so goals edited locally count right away, and answers in a fixed order:
 
