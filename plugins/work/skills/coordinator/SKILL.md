@@ -76,10 +76,17 @@ claim, and the coordinator claims nothing.
   done when the item and every follow-up have landed; report each by its pull request.";
 - "A question for the owner, or a design question, comes to me, the coordinator, in one message: the person's
   story, what the code does today and what you searched. Keep working on what it does not block.";
-- for a subagent or a cloud task, in place of the after-merge parts of `next` and finish-work: "Arm auto-merge
-  and don't wait for it; I watch it to merged. A follow-up the item isn't finished without goes in this pull
-  request; file each other one as an entry and start none. Your final report names the pull request and each
-  filed follow-up. Then END, no monitors, no polls."
+- for a subagent, in place of the after-merge parts of `next` and finish-work: "Arm auto-merge and don't wait
+  for it; I watch it to merged. A follow-up the item isn't finished without goes in this pull request; file
+  each other one as an entry and start none. Your final report names the pull request and each filed
+  follow-up. Then END, no monitors, no polls."
+- for a cloud task, which no one else's session can reliably reach or resume: "Post your next steps as a
+  comment on your pull request at each milestone and before any long wait (what is done, what is next, what
+  blocks it), so another agent can pick up where you left off. Once the review's findings are fixed, mark it
+  ready, arm auto-merge and watch it to merged yourself: read a red check's failed log and fix it, rebase a
+  conflict, re-arm if auto-merge drops; one `gh pr checks <n> --watch`, never a loop. After it merges, delete
+  your branch and worktree and post a last comment saying it landed, with each filed follow-up. A follow-up
+  the item isn't finished without goes in this pull request; file each other one as an entry and start none."
 
 A subagent has no Workflow tool, so a review level that fans out (high and above) can't start inside it. When
 its branch needs one, launch `/code-review <level> <pr>` yourself, with the instructions the repo's review rules
@@ -105,7 +112,8 @@ give, and send the findings back to the worker word for word, without weighing t
 Notifications and `SendMessage` replies wake you; otherwise schedule one wake 20 to 30 minutes out
 (`ScheduleWakeup`). Never poll `gh` in a loop. At each wake:
 
-- an armed pull request whose worker has ended (a subagent or cloud task): drive it to `MERGED` with the `pr`
+- an armed pull request whose worker has ended (a subagent, or a cloud task that stopped before merged; its
+  last pull request comment says where it stood): drive it to `MERGED` with the `pr`
   skill's M2 and M4 steps (confirm it landed, clean up). A red check or a conflict goes back to a worker as a new brief; never fix it here;
 - a pull request the census shows `CONFLICTING` goes back to its worker to rebase, or, if its worker has
   ended, to a new worker as its item;
