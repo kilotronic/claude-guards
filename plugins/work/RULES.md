@@ -16,8 +16,10 @@ Loaded at session start. A repository's own CLAUDE.md or AGENTS.md takes precede
 
 - **Write the failing test first.** A refactor's test must fail against the old implementation. Cover the edges:
   empty, last, rollover.
-- **Commit each time the tests pass**, as `<type>: <imperative summary>` with a body that says why.
-- **Run the tests the change touches**; full suites run in CI.
+- **Commit each time the tests pass**, as `<type>: <imperative summary>` with a body that says why. Agreed
+  work needs no sign-off between steps.
+- **Never skip commit hooks** (`--no-verify`) for new content; rewording commits that already passed is fine.
+- **Run the tests the change touches**; full suites run in CI, never locally to check a pull request.
 - **Prove a check catches a planted defect before trusting a pass.** An empty scan is a failure.
 - **A bug fix looks for siblings of its root cause.** A guard that only prevents a crash comes with a follow-up
   asking why the crash is reachable.
@@ -50,7 +52,7 @@ Loaded at session start. A repository's own CLAUDE.md or AGENTS.md takes precede
   branch.
 - **A rebase runs no git hooks**: run the checks yourself afterwards.
 - **Resolving conflict text is not resolving the conflict.** Re-read each hunk for intent and run the affected
-  tests.
+  tests; never take one side of every conflict at once (`--ours`, `--theirs`).
 - **One concern per pull request; never build on a branch under review.** Renames and deletions: add, switch
   callers, delete last.
 - **Open the pull request as a draft when work starts and mark it ready when it is done.** Arm auto-merge once
@@ -61,7 +63,7 @@ Loaded at session start. A repository's own CLAUDE.md or AGENTS.md takes precede
 ## Agents
 
 - **Judge another agent's progress from evidence** (running processes, recent file changes, pushes), never
-  from its report.
+  from its report. Never rewrite a branch another agent's branch is based on.
 - **State lives in the repository, not in agent memory.** A lesson becomes a check first, and a doc or skill
   only where it needs judgment.
 - **Subagent briefs pass findings on verbatim** (a reviewer's brief carries none) and end with "give your final
