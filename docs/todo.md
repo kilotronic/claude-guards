@@ -37,6 +37,18 @@ GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null git commit -m x` an
   `$(echo $p | cut ...)`, `$((...))`, `export n=$p`, `GH_REPO=o/$p gh ...` or `read < <(...)` are still
   refused. Shape: have the parser record the variables each assignment and each `$1` refers to.
 
+- **The work skills and two hooks still need GitHub's GraphQL API, which Claude Code's cloud sessions refuse.**
+  `next-item` reads GitHub through the REST API since work 3.5.1, but in a cloud session (HTTP 403, "GitHub GraphQL
+  is not available from Claude Code sessions") these still fail: start-work's `gh pr list --json`, `gh pr diff` and
+  `gh pr create --draft`; finish-work's and pr's `gh pr ready`, `gh pr view --json`, `gh pr checks` and
+  `gh pr merge --auto`; branch-prune's `gh repo view` and `gh pr list`; orient's and coordinator's `gh pr list`;
+  pr-batch throughout; `review-check.py`'s `gh pr view --json comments` (it warns that it couldn't check); and
+  `park.py`'s `gh pr view/list/edit/comment` and `gh label create`. Shape: `gh api` REST calls in their place
+  (a draft opens with `gh api repos/<owner>/<name>/pulls -f head=... -f base=... -F draft=true`), the owner/name read
+  from `origin` as `next-item` does. Marking a draft ready and arming auto-merge have only GraphQL mutations in
+  GitHub's documented API (reasoned, not tried in a cloud session), so what a cloud session does there needs a
+  person's call.
+
 ## Next
 
 - **Park's loose ends.** A file the agent already staged still goes into the park commit, past the secret scan;
@@ -106,9 +118,16 @@ GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null git commit -m x` an
   their own `--as` or `$GOAL_AS`; have the "finish" answer give the pull request's real branch (`Claim.head`),
   not one built from the title; test the detached-HEAD case; drop the comment in `claim` that repeats
   `Me.holds`.
-- **Small gaps in next-item found in review.** `gh repo view` follows gh's default repo, which in a fork clone can be the
-  upstream, not origin; a claimed entry whose title is edited locally reads as a mark no pull request carries;
-  claims are read from the first 200 open pull requests only; a branch that deleted a claimed entry is read back
+- **next-item asks github.com for whatever owner/name the origin URL ends in.** Since work 3.5.1 it reads GitHub
+  through `gh api` with no `--hostname`, so a GitHub Enterprise clone is asked of github.com unless `GH_HOST` is
+  set (the old `gh repo view` took the host from the remote), and an origin that is a local path
+  (`/home/me/src/widgets`) is asked as `src/widgets`. Usually a 404, so claims go unchecked with a warning; if
+  github.com has a repo of that name, its pull requests are read as this repo's claims. Found reviewing #61;
+  none seen in a real session. Shape: pass the remote's host as `--hostname` when it is a real host (not a
+  loopback proxy or an SSH alias), and ask nothing for a plain path or `file://` origin (the tests' stand-in
+  origin then needs a GitHub-looking URL, for example through `url.<path>.insteadOf`).
+- **Small gaps in next-item found in review.** A claimed entry whose title is edited locally reads as a mark no
+  pull request carries; a branch that deleted a claimed entry is read back
   only 20 commits; a pull request stacked on another work branch counts as a second claim on its item; on the
   work branch after finish-work deletes the entry, `next-item` no longer answers "finish" for it; a claim is matched to
   the local branch's name, so a local branch pushed under another name doesn't see its own pull request; `next-item release` compares the holder's name, not the machine; on

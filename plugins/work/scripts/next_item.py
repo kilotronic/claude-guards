@@ -14,8 +14,8 @@ It reads, from the working copy (so goals edited locally count right away):
   are docs, not code (`docs`).
 
 Claims are the exception: the work's own pull request is the claim. An item is in progress while an open pull
-request into the default branch, found by asking GitHub (`gh repo view`, not the local `origin/HEAD`, which can be
-stale), carries a claim mark on the item's line. A mark on the default branch, from before claims moved to pull
+request into the default branch, found by asking GitHub's REST API (`gh api`, not the local `origin/HEAD`, which
+can be stale), carries a claim mark on the item's line. A mark on the default branch, from before claims moved to pull
 requests, still counts; a mark only the working copy has is reported and not counted. When GitHub can't be reached, next-item says claims weren't checked and answers
 from the local files alone.
 
@@ -50,6 +50,7 @@ import re
 import socket
 import subprocess
 import sys
+import urllib.parse
 from collections import Counter
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -675,15 +676,57 @@ def run(
     return done
 
 
-def gh_json(args: list[str], cwd: Path) -> list[dict] | None:
-    done = run(["gh", *args], cwd, check=False)
+def origin_slug(url: str) -> str | None:
+    """owner/name from a remote URL's last two path parts: any host, an SSH alias, or a local git proxy
+    (`http://proxy@127.0.0.1:1234/git/o/r`). The hooks' `guardlib.slug` reads the same way."""
+    match = re.search(r"[:/]([^/:]+/[^/:]+?)(?:\.git)?/?$", url.strip())
+    return match.group(1) if match else None
+
+
+def gh_api(route: str, cwd: Path, paginate: bool = False) -> object | None:
+    """GitHub's REST API through `gh api`; GraphQL (`gh pr list`, `gh repo view`) is refused in some sessions,
+    Claude Code's cloud among them. With `paginate`, the pages' lists come back as one list, whether gh prints
+    them as one array or, as older gh does, one after another."""
+    done = run(
+        ["gh", "api", *(["--paginate"] if paginate else []), route], cwd, check=False
+    )
     if done.returncode != 0:
         return None
+    text, values, at = done.stdout, [], 0
+    decoder = json.JSONDecoder()
     try:
-        out = json.loads(done.stdout or "[]")
+        while True:
+            while at < len(text) and text[at].isspace():
+                at += 1
+            if at == len(text):
+                break
+            value, at = decoder.raw_decode(text, at)
+            values.append(value)
     except json.JSONDecodeError:
         return None
+    if paginate:
+        if not all(isinstance(v, list) for v in values):
+            return None
+        return [x for v in values for x in v if isinstance(x, dict)]
+    return values[0] if len(values) == 1 else None
+
+
+def gh_pulls(repo: Repo, **query: str) -> list[dict] | None:
+    """The pull requests `GET repos/{owner}/{name}/pulls` lists for `query`, every page."""
+    if repo.slug is None:
+        return None
+    route = f"repos/{repo.slug}/pulls?" + urllib.parse.urlencode(
+        {**query, "per_page": "100"}
+    )
+    out = gh_api(route, repo.root, paginate=True)
     return out if isinstance(out, list) else None
+
+
+def _obj(value: object, *path: str) -> dict:
+    """`value[path[0]][path[1]]...` when each step is an object, else {}: GitHub's JSON is read defensively."""
+    for name in path:
+        value = value.get(name) if isinstance(value, dict) else None
+    return value if isinstance(value, dict) else {}
 
 
 class Repo:
@@ -693,6 +736,8 @@ class Repo:
             raise RuntimeError(f"{cwd} is not inside a git repository")
         self.root = Path(top.stdout.strip())
         self.warnings: list[str] = []
+        url = run(["git", "remote", "get-url", "origin"], self.root, check=False)
+        self.slug = origin_slug(url.stdout) if url.returncode == 0 else None
         self.asked_github = self._github_base()
         self.base = self.asked_github or self._base()
         if fetch:
@@ -724,15 +769,16 @@ class Repo:
 
     def _github_base(self) -> str | None:
         """The default branch, as GitHub says it (the local origin/HEAD can be stale), or None."""
-        done = run(
-            ["gh", "repo", "view", "--json", "defaultBranchRef"], self.root, check=False
-        )
-        if done.returncode != 0:
+        if self.slug is None:
             return None
-        try:
-            name = json.loads(done.stdout)["defaultBranchRef"]["name"]
-        except (ValueError, KeyError, TypeError):
+        found = gh_api(f"repos/{self.slug}", self.root)
+        if not isinstance(found, dict):
             return None
+        # A renamed or moved repo answers under its old name, but filters like `head=<owner>:` need the new one.
+        full = found.get("full_name")
+        if isinstance(full, str) and origin_slug("/" + full) == full:
+            self.slug = full
+        name = found.get("default_branch")
         ok = isinstance(name, str) and re.fullmatch(
             r"[A-Za-z0-9_][A-Za-z0-9._/-]*", name
         )
@@ -868,14 +914,15 @@ class Live:
 def _pr_head(repo: Repo, pr: dict) -> str | None:
     """A local name for the pull request's head: its exact commit when fetched, else origin's branch of that name.
     The caller never asks for a fork's pull request."""
-    oid = pr.get("headRefOid")
+    head = _obj(pr, "head")
+    oid = head.get("sha")
     if (
         isinstance(oid, str)
         and re.fullmatch(r"[0-9a-f]{40}", oid)
         and repo.has_commit(oid)
     ):
         return oid
-    name = pr.get("headRefName")
+    name = head.get("ref")
     if not isinstance(name, str) or not name:
         return None
     ref = f"refs/remotes/origin/{name}"
@@ -942,21 +989,7 @@ def _live_claims(
             f"claims weren't checked: no {repo.ref} here; answering from the local files"
         )
         return None
-    prs = gh_json(
-        [
-            "pr",
-            "list",
-            "--state",
-            "open",
-            "--base",
-            repo.base,
-            "--limit",
-            "200",
-            "--json",
-            "number,headRefName,headRefOid,isCrossRepository,author,url,updatedAt",
-        ],
-        repo.root,
-    )
+    prs = gh_pulls(repo, state="open", base=repo.base)
     if prs is None:
         repo.warnings.append(
             "claims weren't checked: could not list the open pull requests on GitHub; answering from the local files"
@@ -970,14 +1003,9 @@ def _live_claims(
         k: [dataclasses.replace(c, active=c.date)] for k, c in on_base.items()
     }
     unread: list[int] = []
-    # Never a fork's pull request: anyone can open one, so it can't hold an item.
+    # Never a fork's pull request: anyone can open one, so it can't hold an item. A deleted fork has no head repo.
     for pr in sorted(
-        (
-            pr
-            for pr in prs
-            if isinstance(pr.get("number"), int)
-            and pr.get("isCrossRepository") is False
-        ),
+        (pr for pr in prs if isinstance(pr.get("number"), int) and not _from_fork(pr)),
         key=lambda pr: pr["number"],
     ):
         head = _pr_head(repo, pr)
@@ -987,7 +1015,7 @@ def _live_claims(
                 f"could not read the branch of #{pr['number']}: a claim it carries isn't counted"
             )
             continue
-        author = pr.get("author")
+        author = pr.get("user")
         before = _fork_marks(repo, head, path, settings)
         if before is None:
             before = on_base
@@ -1001,12 +1029,20 @@ def _live_claims(
                     c.date,
                     pr=pr["number"],
                     author=author.get("login") if isinstance(author, dict) else None,
-                    url=pr.get("url"),
-                    head=pr.get("headRefName"),
-                    active=(pr.get("updatedAt") or "")[:10] or None,
+                    url=pr.get("html_url"),
+                    head=_obj(pr, "head").get("ref"),
+                    active=(pr.get("updated_at") or "")[:10] or None,
                 )
             )
     return Live(holders, on_base, unread)
+
+
+def _from_fork(pr: dict) -> bool:
+    head = _obj(pr, "head", "repo").get("full_name")
+    base = _obj(pr, "base", "repo").get("full_name")
+    if not isinstance(head, str) or not isinstance(base, str):
+        return True
+    return head.lower() != base.lower()
 
 
 def load(
@@ -1578,26 +1614,18 @@ def merged(args: argparse.Namespace) -> tuple[int, dict]:
             )
             continue
         if not asked:
-            prs = gh_json(
-                [
-                    "pr",
-                    "list",
-                    "--state",
-                    "merged",
-                    "--head",
-                    name,
-                    "--json",
-                    "number,headRefOid",
-                ],
-                repo.root,
+            owner = (repo.slug or "").split("/")[0]
+            closed = gh_pulls(repo, state="closed", head=f"{owner}:{name}")
+            prs = (
+                None if closed is None else [pr for pr in closed if pr.get("merged_at")]
             )
             asked = True
         hit = next(
             (
                 pr
                 for pr in prs or []
-                if pr.get("headRefOid") == tip
-                or _ancestor(repo, tip, pr.get("headRefOid"))
+                if _obj(pr, "head").get("sha") == tip
+                or _ancestor(repo, tip, _obj(pr, "head").get("sha"))
             ),
             None,
         )

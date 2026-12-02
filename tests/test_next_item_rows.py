@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from workrun import IDENTITY, git, make_project
+from workrun import IDENTITY, git, make_project, rest_pr
 
 HEADER = "| # | Step | Home | Phase | Waits on |\n|---|---|---|---|---|\n"
 SETTINGS = """\
@@ -165,18 +165,7 @@ def open_row_claim(p, n: int, who: str, number: int, delete: bool = False) -> No
     git(p.clone, "checkout", "-q", "--detach", "origin/main")
     p.prs(
         "open",
-        [
-            {
-                "number": number,
-                "title": "feat: it",
-                "headRefName": name,
-                "headRefOid": tip,
-                "isCrossRepository": False,
-                "author": {"login": who},
-                "url": f"https://github.com/example/widgets/pull/{number}",
-                "updatedAt": "2026-11-21T12:00:00Z",
-            }
-        ],
+        [rest_pr(number, name, tip, login=who, updated="2026-11-21T12:00:00Z")],
     )
 
 
@@ -251,16 +240,7 @@ def test_a_short_row_on_a_pull_request_branch_is_left_out(tmp_path: Path) -> Non
     git(p.clone, "checkout", "-q", "--detach", "origin/main")
     p.prs(
         "open",
-        [
-            {
-                "number": 7,
-                "headRefName": name,
-                "headRefOid": tip,
-                "isCrossRepository": False,
-                "author": {"login": "b"},
-                "updatedAt": "2026-11-21T12:00:00Z",
-            }
-        ],
+        [rest_pr(7, name, tip, login="b", updated="2026-11-21T12:00:00Z")],
     )
     rc, out = p.json("--list")
     assert rc == 0, out

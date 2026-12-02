@@ -183,3 +183,24 @@ def test_long_titles_that_share_a_start_get_different_slugs() -> None:
     )
     assert a != b
     assert len(a) <= 60
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://github.com/octo/widgets.git",
+        "https://github.com/octo/widgets",
+        "https://github.com/octo/widgets/",
+        "git@github.com:octo/widgets.git",
+        "git@github-work:octo/widgets.git",
+        "ssh://git@github.com/octo/widgets.git",
+        "http://local_proxy@127.0.0.1:43017/git/octo/widgets",
+        "http://local_proxy@127.0.0.1:43017/git/octo/widgets.git\n",
+    ],
+)
+def test_the_github_repo_is_the_remote_urls_last_two_parts(url: str) -> None:
+    assert next_item.origin_slug(url) == "octo/widgets"
+
+
+def test_a_remote_url_without_two_parts_names_no_repo() -> None:
+    assert next_item.origin_slug("widgets") is None

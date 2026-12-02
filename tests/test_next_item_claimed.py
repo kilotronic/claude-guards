@@ -135,7 +135,7 @@ def test_it_reads_local_files_and_asks_github_only_for_the_default_branch(
     work(p, {"src/snooze.py": "x = 1\n"})
     before = len(p.gh_calls())
     assert p.json("claimed")[0] == 0
-    assert [c[:2] for c in p.gh_calls()[before:]] == [["repo", "view"]]
+    assert p.gh_calls()[before:] == [["api", "repos/example/widgets"]]
     p.gh_fails()
     assert p.json("claimed")[0] == 0
 
