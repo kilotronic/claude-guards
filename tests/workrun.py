@@ -70,11 +70,13 @@ if args[:1] != ["api"]:
 route = next(a for a in args[1:] if not a.startswith("-"))
 path, _, query = route.partition("?")
 q = dict(urllib.parse.parse_qsl(query))
-if path == "repos/example/widgets":
+f = os.path.join(d, "full_name")  # where GitHub redirects a renamed or moved repo
+full = open(f).read().strip() if os.path.exists(f) else "example/widgets"
+if path in ("repos/example/widgets", "repos/" + full):
     f = os.path.join(d, "default_branch")
     name = open(f).read().strip() if os.path.exists(f) else "main"
-    print(json.dumps({"full_name": "example/widgets", "default_branch": name}))
-elif path == "repos/example/widgets/pulls":
+    print(json.dumps({"full_name": full, "default_branch": name}))
+elif path == "repos/" + full + "/pulls":
     if os.path.exists(os.path.join(d, "pr_list_fail")):
         print("could not list pull requests", file=sys.stderr)
         sys.exit(1)
@@ -211,6 +213,10 @@ class Project:
         text = path.read_text()
         assert old in text, old
         path.write_text(text.replace(old, new))
+
+    def moved_to(self, full_name: str) -> None:
+        """The repo was renamed or moved: GitHub still answers the old name, with the new one."""
+        (self.gh_dir / "full_name").write_text(full_name)
 
     def pages_of(self, size: int) -> None:
         """GitHub lists `size` pull requests a page, whatever `per_page` asks."""

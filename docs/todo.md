@@ -118,6 +118,14 @@ GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null git commit -m x` an
   their own `--as` or `$GOAL_AS`; have the "finish" answer give the pull request's real branch (`Claim.head`),
   not one built from the title; test the detached-HEAD case; drop the comment in `claim` that repeats
   `Me.holds`.
+- **next-item asks github.com for whatever owner/name the origin URL ends in.** Since work 3.5.1 it reads GitHub
+  through `gh api` with no `--hostname`, so a GitHub Enterprise clone is asked of github.com unless `GH_HOST` is
+  set (the old `gh repo view` took the host from the remote), and an origin that is a local path
+  (`/home/me/src/widgets`) is asked as `src/widgets`. Usually a 404, so claims go unchecked with a warning; if
+  github.com has a repo of that name, its pull requests are read as this repo's claims. Found reviewing #61;
+  none seen in a real session. Shape: pass the remote's host as `--hostname` when it is a real host (not a
+  loopback proxy or an SSH alias), and ask nothing for a plain path or `file://` origin (the tests' stand-in
+  origin then needs a GitHub-looking URL, for example through `url.<path>.insteadOf`).
 - **Small gaps in next-item found in review.** A claimed entry whose title is edited locally reads as a mark no
   pull request carries; a branch that deleted a claimed entry is read back
   only 20 commits; a pull request stacked on another work branch counts as a second claim on its item; on the

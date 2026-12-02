@@ -81,6 +81,25 @@ def test_a_pull_request_closed_without_merging_proves_nothing(tmp_path: Path) ->
     assert (query["state"], query["head"]) == ("closed", "example:work/snooze")
 
 
+def test_a_moved_repo_is_asked_under_its_new_owner(tmp_path: Path) -> None:
+    """GitHub redirects the old URL but matches `head=<owner>:` against the repo's current owner."""
+    p = make_project(tmp_path)
+    p.moved_to("acme/widgets")
+    tip = p.branch("work/snooze", "2026-11-21")
+    merged = rest_pr(
+        9,
+        "work/snooze",
+        tip,
+        head_repo="acme/widgets",
+        merged_at="2026-11-21T12:00:00Z",
+    )
+    p.prs("closed", [merged])
+    rc, out = p.json("merged", "work/snooze")
+    assert rc == 0, out
+    (query,) = p.pulls_queries()
+    assert query["head"] == "acme:work/snooze"
+
+
 def test_commits_after_the_pull_request_merged_are_not_merged(tmp_path: Path) -> None:
     p = make_project(tmp_path)
     p.prs(

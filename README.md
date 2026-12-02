@@ -248,7 +248,8 @@ repo's own checks of its entries read it as before:
 - **An item is in progress while an open pull request carries its mark.** `next-item` asks GitHub for the open pull
   requests into the default branch, as GitHub names it, not the local `origin/HEAD`, which can be stale. It asks
   through GitHub's REST API (`gh api`), for the repo the `origin` remote's URL names (its last two parts, so a local
-  git proxy's URL works too), since Claude Code's cloud sessions refuse GitHub's GraphQL API. It reads the todo file on each one's branch. The claim is that pull request's, named with
+  git proxy's URL works too), since Claude Code's cloud sessions refuse GitHub's GraphQL API. It reads the todo
+  file on each one's branch. The claim is that pull request's, named with
   its number, its author and the mark's holder. finish-work deletes the entry in the same pull request, and the
   claim holds until it merges.
 - **Merged:** the entry is gone from the default branch, so the item is too. **Closed without merging:** the

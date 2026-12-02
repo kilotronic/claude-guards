@@ -772,7 +772,13 @@ class Repo:
         if self.slug is None:
             return None
         found = gh_api(f"repos/{self.slug}", self.root)
-        name = found.get("default_branch") if isinstance(found, dict) else None
+        if not isinstance(found, dict):
+            return None
+        # A renamed or moved repo answers under its old name, but filters like `head=<owner>:` need the new one.
+        full = found.get("full_name")
+        if isinstance(full, str) and origin_slug("/" + full) == full:
+            self.slug = full
+        name = found.get("default_branch")
         ok = isinstance(name, str) and re.fullmatch(
             r"[A-Za-z0-9_][A-Za-z0-9._/-]*", name
         )
