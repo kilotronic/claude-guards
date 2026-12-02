@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from workrun import README, TODO, Project, claimed, git, make_project
+from workrun import README, TODO, Project, claimed, git, make_project, rest_pr
 
 
 def work_tree(p: Project, tmp: Path, branch: str = "work/snooze") -> Path:
@@ -20,7 +20,7 @@ def work_tree(p: Project, tmp: Path, branch: str = "work/snooze") -> Path:
 
 def pr_tree(p: Project, tmp: Path, pr: dict) -> Path:
     """A worktree on the branch an open pull request comes from (open_claim made it in the clone)."""
-    name = pr["headRefName"]
+    name = pr["head"]["ref"]
     wt = tmp / name.replace("/", "-")
     git(p.clone, "worktree", "add", "-q", str(wt), name)
     return wt
@@ -181,14 +181,7 @@ def test_a_pull_request_whose_branch_cannot_be_read_stops_a_claim(
     p = make_project(tmp_path)
     p.prs(
         "open",
-        [
-            {
-                "number": 7,
-                "headRefName": "work/not-fetched",
-                "headRefOid": "0" * 40,
-                "isCrossRepository": False,
-            }
-        ],
+        [rest_pr(7, "work/not-fetched", "0" * 40)],
     )
     wt = work_tree(p, tmp_path)
     rc, out, err = p.run("claim", "Add a snooze button", cwd=wt)

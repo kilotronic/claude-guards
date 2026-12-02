@@ -42,8 +42,8 @@ def test_a_draft_pull_request_carrying_the_mark_claims_the_item(
     (claim,) = out["in_progress"]["claims"]
     assert (claim["title"], claim["pr"]) == ("The timer skips a second", 7)
     assert out["next"]["item"]["title"] == "Add a snooze button"
-    (call,) = [c for c in p.gh_calls() if c[:2] == ["pr", "list"]]
-    assert "--draft" not in call  # gh's --draft would list drafts only
+    (query,) = p.pulls_queries()
+    assert "draft" not in query
 
 
 def test_your_own_open_pull_request_is_your_item(tmp_path: Path) -> None:
@@ -59,9 +59,38 @@ def test_the_list_asks_github_for_open_pull_requests_into_the_default_branch(
 ) -> None:
     p = make_project(tmp_path)
     p.json()
-    (call,) = [c for c in p.gh_calls() if c[:2] == ["pr", "list"]]
-    assert call[call.index("--state") + 1] == "open"
-    assert call[call.index("--base") + 1] == "main"
+    (query,) = p.pulls_queries()
+    assert (query["state"], query["base"]) == ("open", "main")
+
+
+def test_claims_are_read_where_github_answers_only_its_rest_api(
+    tmp_path: Path,
+) -> None:
+    """Claude Code's cloud sessions refuse GitHub's GraphQL API (`gh pr list`, `gh repo view`), as the fake gh does;
+    the claims must still come from the open pull requests."""
+    p = make_project(tmp_path)
+    p.open_claim("The timer skips a second", "agent-b", 7)
+    rc, out = p.json()
+    assert rc == 0
+    assert not any("weren't checked" in w for w in out["warnings"]), out["warnings"]
+    (claim,) = out["in_progress"]["claims"]
+    assert (claim["title"], claim["pr"], claim["author"]) == (
+        "The timer skips a second",
+        7,
+        "agent-b-login",
+    )
+    assert out["next"]["item"]["title"] == "Add a snooze button"
+    assert {c[0] for c in p.gh_calls()} == {"api"}
+
+
+def test_claims_on_every_page_of_open_pull_requests_count(tmp_path: Path) -> None:
+    p = make_project(tmp_path)
+    p.pages_of(1)
+    p.open_claim("The timer skips a second", "agent-b", 7)
+    p.open_claim("Add a snooze button", "agent-c", 8)
+    _, out = p.json()
+    assert sorted(c["pr"] for c in out["in_progress"]["claims"]) == [7, 8]
+    assert not any("weren't checked" in w for w in out["warnings"])
 
 
 def test_a_pull_request_closed_without_merging_frees_the_item(tmp_path: Path) -> None:
@@ -255,10 +284,14 @@ def test_a_pull_request_from_a_fork_never_holds_an_item(tmp_path: Path) -> None:
     """Anyone can open one, even at a commit origin already has."""
     p = make_project(tmp_path)
     pr = p.open_claim("Add a snooze button", "agent-b", 7)
-    p.prs("open", [{**pr, "isCrossRepository": True}])
-    _, out = p.json()
-    assert out["in_progress"]["count"] == 0
-    assert not any("#7" in w for w in out["warnings"])
+    for head_repo in (
+        {"full_name": "agent-b/widgets"},
+        None,
+    ):  # None: the fork was deleted
+        p.prs("open", [{**pr, "head": {**pr["head"], "repo": head_repo}}])
+        _, out = p.json()
+        assert out["in_progress"]["count"] == 0
+        assert not any("#7" in w for w in out["warnings"])
 
 
 def test_a_mark_only_in_the_working_copy_is_not_counted(tmp_path: Path) -> None:

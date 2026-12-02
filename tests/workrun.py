@@ -14,6 +14,7 @@ import re
 import subprocess
 import sys
 import textwrap
+import urllib.parse
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -55,26 +56,45 @@ TODO = """\
 
 FAKE_GH = """\
 #!/usr/bin/env python3
-import json, os, sys
+# Answers as GitHub does in a Claude Code cloud session: only `gh api` (REST) works; GraphQL is refused.
+import json, os, sys, urllib.parse
 d = os.environ["FAKE_GH_DIR"]
 with open(os.path.join(d, "calls.log"), "a") as f:
     f.write(json.dumps(sys.argv[1:]) + "\\n")
 if os.path.exists(os.path.join(d, "fail")):
     sys.exit(1)
 args = sys.argv[1:]
-if args[:2] == ["pr", "list"] and os.path.exists(os.path.join(d, "pr_list_fail")):
-    print("could not list pull requests", file=sys.stderr)
+if args[:1] != ["api"]:
+    print("HTTP 403: GitHub GraphQL is not available from Claude Code sessions; use the REST API", file=sys.stderr)
     sys.exit(1)
-if args[:2] == ["repo", "view"]:
-    path = os.path.join(d, "default_branch")
-    name = open(path).read().strip() if os.path.exists(path) else "main"
-    print(json.dumps({"defaultBranchRef": {"name": name}}))
-elif args[:2] == ["pr", "list"]:
-    state = args[args.index("--state") + 1] if "--state" in args else "open"
-    path = os.path.join(d, state + ".json")
-    print(open(path).read() if os.path.exists(path) else "[]")
-elif args[:2] == ["pr", "create"]:
-    print("https://github.com/example/widgets/pull/7")
+route = next(a for a in args[1:] if not a.startswith("-"))
+path, _, query = route.partition("?")
+q = dict(urllib.parse.parse_qsl(query))
+if path == "repos/example/widgets":
+    f = os.path.join(d, "default_branch")
+    name = open(f).read().strip() if os.path.exists(f) else "main"
+    print(json.dumps({"full_name": "example/widgets", "default_branch": name}))
+elif path == "repos/example/widgets/pulls":
+    if os.path.exists(os.path.join(d, "pr_list_fail")):
+        print("could not list pull requests", file=sys.stderr)
+        sys.exit(1)
+    f = os.path.join(d, q.get("state", "open") + ".json")
+    prs = json.load(open(f)) if os.path.exists(f) else []
+    if "base" in q:
+        prs = [p for p in prs if p["base"]["ref"] == q["base"]]
+    if "head" in q:
+        owner, _, ref = q["head"].partition(":")
+        prs = [p for p in prs if p["head"]["ref"] == ref and (p["head"]["repo"] or {}).get("full_name", "").startswith(owner + "/")]
+    f = os.path.join(d, "page_size")
+    size = int(open(f).read()) if os.path.exists(f) else int(q.get("per_page", "30"))
+    pages = [prs[i : i + size] for i in range(0, len(prs), size)] or [[]]
+    if "--paginate" not in args:
+        pages = pages[:1]
+    # Older gh prints each page's array one after another.
+    print("".join(json.dumps(page) for page in pages))
+else:
+    print(f"HTTP 404: Not Found ({path})", file=sys.stderr)
+    sys.exit(1)
 """
 
 
@@ -161,17 +181,14 @@ class Project:
             git(self.clone, "push", "-q", "origin", f"HEAD:refs/heads/{name}")
             tip = git(self.clone, "rev-parse", "HEAD").strip()
             git(self.clone, "checkout", "-q", "--detach", "origin/main")
-        pr = {
-            "number": number,
-            "title": f"feat: {title.lower()}",
-            "headRefName": name,
-            "headRefOid": tip,
-            "isCrossRepository": False,
-            "author": {"login": f"{who}-login"},
-            "url": f"https://github.com/example/widgets/pull/{number}",
-            "updatedAt": f"{updated}T12:00:00Z",
-            "isDraft": draft,
-        }
+        pr = rest_pr(
+            number,
+            name,
+            tip,
+            login=f"{who}-login",
+            updated=f"{updated}T12:00:00Z",
+            draft=draft,
+        )
         path = self.gh_dir / "open.json"
         listed = json.loads(path.read_text()) if path.exists() else []
         self.prs("open", [*listed, pr])
@@ -185,7 +202,7 @@ class Project:
         (self.gh_dir / "pr_list_fail").write_text("")
 
     def default_branch_is(self, name: str) -> None:
-        """What `gh repo view` says GitHub's default branch is."""
+        """What GitHub's API says the default branch is."""
         (self.gh_dir / "default_branch").write_text(name)
 
     def edit_local(self, rel: str, old: str, new: str) -> None:
@@ -194,6 +211,20 @@ class Project:
         text = path.read_text()
         assert old in text, old
         path.write_text(text.replace(old, new))
+
+    def pages_of(self, size: int) -> None:
+        """GitHub lists `size` pull requests a page, whatever `per_page` asks."""
+        (self.gh_dir / "page_size").write_text(str(size))
+
+    def pulls_queries(self) -> list[dict[str, str]]:
+        """The query of each call that listed pull requests."""
+        out = []
+        for call in self.gh_calls():
+            route = next((a for a in call[1:] if not a.startswith("-")), "")
+            path, _, query = route.partition("?")
+            if call[:1] == ["api"] and path.endswith("/pulls"):
+                out.append(dict(urllib.parse.parse_qsl(query)))
+        return out
 
     def gh_calls(self) -> list[list[str]]:
         log = self.gh_dir / "calls.log"
@@ -250,7 +281,10 @@ def make_project(
     todo: str | None = TODO,
     extra: dict[str, str] | None = None,
 ) -> Project:
-    origin = tmp / "origin.git"
+    origin = (
+        tmp / "example" / "widgets.git"
+    )  # its URL ends in owner/name, as a GitHub remote's does
+    origin.parent.mkdir(parents=True)
     subprocess.run(
         ["git", "init", "-q", "--bare", "-b", "main", str(origin)], check=True
     )
@@ -280,6 +314,34 @@ def make_project(
     gh.write_text(FAKE_GH.replace("#!/usr/bin/env python3", f"#!{sys.executable}"))
     gh.chmod(0o755)
     return Project(clone, origin, gh_dir, bin_dir)
+
+
+def rest_pr(
+    number: int,
+    head: str,
+    sha: str,
+    login: str | None = None,
+    updated: str | None = None,
+    draft: bool = False,
+    base: str = "main",
+    head_repo: str | None = "example/widgets",
+    merged_at: str | None = None,
+) -> dict:
+    """A pull request as GitHub's REST API lists it, with only the fields next-item reads (and `draft`)."""
+    return {
+        "number": number,
+        "head": {
+            "ref": head,
+            "sha": sha,
+            "repo": {"full_name": head_repo} if head_repo else None,
+        },
+        "base": {"ref": base, "repo": {"full_name": "example/widgets"}},
+        "user": {"login": login} if login else None,
+        "html_url": f"https://github.com/example/widgets/pull/{number}",
+        "updated_at": updated,
+        "draft": draft,
+        "merged_at": merged_at,
+    }
 
 
 def claimed(todo: str, title: str, who: str, date: str, machine: str = "box1") -> str:

@@ -17,7 +17,7 @@ from pathlib import Path
 
 import next_item
 import pytest
-from workrun import IDENTITY, Project, git, make_project
+from workrun import IDENTITY, Project, git, make_project, rest_pr
 
 LINES = "".join(f"line {n}\n" for n in range(1, 13))
 SUBJECT = "feat: work/snooze"  # the subject `Project.branch` gives the commit of a branch named work/snooze
@@ -65,15 +65,28 @@ def test_a_branch_with_new_work_is_not_merged(tmp_path: Path) -> None:
 def test_a_squash_merged_branch_is_merged_by_its_pull_request(tmp_path: Path) -> None:
     p = make_project(tmp_path)
     tip = p.branch("work/snooze", "2026-11-21")
-    p.prs("merged", [{"number": 9, "headRefOid": tip}])
+    p.prs("closed", [rest_pr(9, "work/snooze", tip, merged_at="2026-11-21T12:00:00Z")])
     rc, out = p.json("merged", "work/snooze")
     assert rc == 0
     assert "#9" in out["reason"]
 
 
+def test_a_pull_request_closed_without_merging_proves_nothing(tmp_path: Path) -> None:
+    p = make_project(tmp_path)
+    tip = p.branch("work/snooze", "2026-11-21")
+    p.prs("closed", [rest_pr(9, "work/snooze", tip)])
+    rc, _ = p.json("merged", "work/snooze")
+    assert rc == 3
+    (query,) = p.pulls_queries()
+    assert (query["state"], query["head"]) == ("closed", "example:work/snooze")
+
+
 def test_commits_after_the_pull_request_merged_are_not_merged(tmp_path: Path) -> None:
     p = make_project(tmp_path)
-    p.prs("merged", [{"number": 9, "headRefOid": "0" * 40}])
+    p.prs(
+        "closed",
+        [rest_pr(9, "work/snooze", "0" * 40, merged_at="2026-11-21T12:00:00Z")],
+    )
     p.branch("work/snooze", "2026-11-21")
     rc, _ = p.json("merged", "work/snooze")
     assert rc == 3
@@ -107,7 +120,7 @@ def test_unpushed_local_commits_on_a_merged_branch_are_not_merged(
 ) -> None:
     p = make_project(tmp_path)
     tip = p.branch("work/snooze", "2026-11-21")
-    p.prs("merged", [{"number": 9, "headRefOid": tip}])
+    p.prs("closed", [rest_pr(9, "work/snooze", tip, merged_at="2026-11-21T12:00:00Z")])
     git(p.clone, "checkout", "-q", "work/snooze")
     (p.clone / "more.txt").write_text("more\n")
     git(p.clone, "add", "more.txt")
@@ -137,7 +150,7 @@ def test_a_local_branch_behind_a_squash_merged_one_is_merged(tmp_path: Path) -> 
     git(
         p.clone, "branch", "-f", "work/snooze", first
     )  # the local copy is one commit behind
-    p.prs("merged", [{"number": 9, "headRefOid": head}])
+    p.prs("closed", [rest_pr(9, "work/snooze", head, merged_at="2026-11-21T12:00:00Z")])
     rc, out = p.json("merged", "work/snooze")
     assert rc == 0, out
 

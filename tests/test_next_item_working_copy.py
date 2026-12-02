@@ -65,7 +65,7 @@ def test_a_stale_origin_head_does_not_change_whose_claims_are_read(
     p.default_branch_is("legacy")
     _, out = p.json()
     assert out["claims_from"] == "origin/legacy"
-    bases = [c[c.index("--base") + 1] for c in p.gh_calls() if c[:2] == ["pr", "list"]]
+    bases = [q["base"] for q in p.pulls_queries()]
     assert bases == ["main", "legacy"]
 
 
