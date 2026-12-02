@@ -20,6 +20,8 @@ def _session_start_output() -> str:
         if group.get("matcher") not in (None, "", "startup"):
             continue
         for hook in group["hooks"]:
+            if "RULES.md" not in hook["command"]:
+                continue
             done = subprocess.run(
                 hook["command"],
                 shell=True,

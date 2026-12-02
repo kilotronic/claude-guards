@@ -4,8 +4,8 @@ Two [Claude Code](https://code.claude.com) plugins for agents working in a repos
 
 - **guards**: hooks that stop risky git, GitHub and shell commands before an agent runs them. Each refusal says
   why and what to do instead, so the agent can fix its own command and carry on.
-- **work**: working rules for agents, loaded at session start ([`RULES.md`](plugins/work/RULES.md)); the `next-item` command, which answers "what should I work on next?" from what the repo states in
-  writing; the skills that claim an item, build it and land it (`pr` opens the pull request and has a fresh
+- **work**: working rules for agents, loaded at session start ([`RULES.md`](plugins/work/RULES.md)); the
+  `next-item` command, which answers "what should I work on next?" from what the repo states in writing; the skills that claim an item, build it and land it (`pr` opens the pull request and has a fresh
   agent review it, and `pr-batch` lands several of your own as one); `coordinator`, which makes one session assign the work to
   other agents; `long-loops` and `add-knowledge`; hooks
   around merging; a hook that refuses a pull request with code and no claim; a hook that puts `next-item` and `park` on the Bash tool's `PATH`; and a hook that offers to share what Claude saves to memory. See [The work plugin](#the-work-plugin).
