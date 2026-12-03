@@ -88,6 +88,19 @@ claim, and the coordinator claims nothing.
   your branch and worktree and post a last comment saying it landed, with each filed follow-up. A follow-up
   the item isn't finished without goes in this pull request; file each other one as an entry and start none."
 
+**Launching a cloud task** (a `RemoteTrigger` run), what a brief can't fix:
+
+- Its plugins come only from the account's plugins (claude.ai, Customize, Plugins), synced into
+  `~/.claude/plugins/synced/`. A repo's `.claude/settings.json` marketplaces are not installed there, and the
+  trigger's `enabled_plugins` and `extra_marketplaces` are dropped without an error. `create` needs
+  `job_config.ccr.environment_id`.
+- GitHub's GraphQL API is refused there (HTTP 403), so `gh pr ready`, `gh pr merge --auto` and `gh pr list
+--json` fail. Use REST: `gh api repos/{o}/{r}/pulls -F draft=true` to open, and the
+  `repos/{o}/{r}/pulls/{n}/ccr/` routes (`ready_for_review`, `auto_merge`, `review_threads`,
+  `convert_to_draft`).
+- It shows in `ListAgents` only while Remote Control is on in this session, and a message to it reports no
+  delivery. Its pull request comments are the reliable record, which is why its brief asks for them.
+
 A subagent has no Workflow tool, so a review level that fans out (high and above) can't start inside it. When
 its branch needs one, launch `/code-review <level> <pr>` yourself, with the instructions the repo's review rules
 give, and send the findings back to the worker word for word, without weighing them.
