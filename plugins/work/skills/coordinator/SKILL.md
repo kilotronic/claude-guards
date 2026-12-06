@@ -5,7 +5,7 @@ description:
   Code sessions, subagents and cloud tasks, checks each against the open pull requests first, slows down when
   pull requests or CI runs pile up, carries workers' questions to the person, and watches every open pull request
   to merged: a conflict or red check its owner leaves alone it lands itself, and it batches when the queue is
-  long. It never writes, judges or reviews the work itself. Use for "/coordinator", "be the project
+  long. It never writes an item's change, judges it or reviews it itself. Use for "/coordinator", "be the project
   manager", "keep the agents busy".
 ---
 
@@ -14,10 +14,11 @@ description:
 `next-item` and `park` are this plugin's commands: run them as `"${CLAUDE_PLUGIN_ROOT}/scripts/next-item"` and
 `"${CLAUDE_PLUGIN_ROOT}/scripts/park"`, which work whether or not the plugin's SessionStart hook put them on `PATH`.
 
-One session holds this role per repo. It is a dispatcher and the merge queue's keeper. It never writes the work,
-judges a diff, decides a design question or reviews a change itself: each worker claims, builds, reviews and lands
+One session holds this role per repo. It is a dispatcher and the merge queue's keeper. It never writes an item's
+change, judges a diff, decides a design question or reviews a change itself: each worker claims, builds, reviews and lands
 its own item through the `next` skill. What it does itself is landing work that a pull request's owner leaves
-undone (step 5): a rebase, a conflict resolved by both sides' intent, a regenerated file, a re-arm, a batch. The coordinator keeps no state of its own: open pull requests are the claims and `next-item --list`
+undone (step 5): a rebase, a conflict resolved by both sides' intent, a regenerated file, a fix to a check that
+`main` broke, a re-arm, a batch. The coordinator keeps no state of its own: open pull requests are the claims and `next-item --list`
 is the queue, so a coordinator that stops loses nothing, and its successor starts at step 1.
 
 **The repo's own CLAUDE.md wins** over anything here: its limits on open pull requests and risky work, which
@@ -34,16 +35,19 @@ waits drops the call. Set things up so none comes:
 - **The repo's allow rules carry the coordinator's calls.** Check `permissions.allow` in its `.claude/settings.json`
   for: `mcp__claude-code-remote__send_message`, `mcp__claude-code-remote__send_later`,
   `mcp__claude-code-remote__create_trigger`, `mcp__claude-code-remote__create_session`,
-  `mcp__claude-code-remote__subscribe_pr_activity`, `SendMessage`, and `Bash(gh api:*)` for the REST calls a
-  cloud session lands with. Missing ones go in a pull request of their own, the coordinator's first, named in one
+  `mcp__claude-code-remote__subscribe_pr_activity`, `SendMessage`, and, for the REST calls a cloud session lands
+  with, rules scoped to the one repo's pull requests and issues, never `Bash(gh api:*)`, which would allow every
+  GitHub write: `Bash(gh api repos/<o>/<r>/:*)` (reads), `Bash(gh api -X PUT repos/<o>/<r>/pulls/:*)`, the same
+  with `-X POST` and `-X DELETE`, and `Bash(gh api -X POST repos/<o>/<r>/issues/:*)` (comments). Missing ones go in a pull request of their own, the coordinator's first, named in one
   line to the person (a settings change asks them once).
 - **Auto mode**, for this session and the workers: this plugin's hook then lets `gh pr merge`, `gh pr ready` and
   the REST ready and auto-merge calls through. Ask the person once to pick it if the session is not in it.
 - **Workers inherit the allowances.** A session started with `create_session` gets `extra_allowed_tools` naming
   the same tools, so its own messages and landing calls don't prompt either.
-- **The wake.** One `create_trigger` bound to this session, every 30 minutes, made first and alone in its turn.
-  It is the only call that may still ask. If it is refused or unanswered, chain one `send_later` 30 minutes out
-  at each wake instead. Never rely on `ScheduleWakeup` outside `/loop`.
+- **The wake.** In a cloud session: one hourly `create_trigger` bound to this session (hourly is its usual
+  minimum), made first and alone in its turn, plus one `send_later` 30 minutes out at each wake for the half
+  hours. If the trigger is refused or unanswered, the chained `send_later` alone keeps it going. On a machine
+  of the person's, `ScheduleWakeup` under `/loop`, 20 to 30 minutes.
 - **Questions to the person go in the reply, with a push notification.** `AskUserQuestion` blocks the turn until
   it is answered, so use it only right after the person wrote.
 
@@ -52,13 +56,17 @@ waits drops the call. Set things up so none comes:
 ```bash
 git -C <main checkout> pull --ff-only
 "${CLAUDE_PLUGIN_ROOT}/scripts/next-item" --list   # the order, the claims, stale claims
-gh api "repos/{o}/{r}/pulls?state=open&per_page=100" --jq '.[]|[.number,.draft,.head.ref,.head.sha[0:9],.updated_at,(.auto_merge!=null)]|@tsv'
-gh api "repos/{o}/{r}/pulls/<n>" --jq '[.mergeable_state,.head.sha[0:9]]|@tsv'   # each ready one: dirty, behind, blocked, clean
-gh api "repos/{o}/{r}/commits/<sha>/check-runs" --jq '.check_runs[]|select(.conclusion=="failure")|.name'
-gh run list --limit 100 --json status,headBranch,createdAt
+gh api "repos/{owner}/{repo}/pulls?state=open&per_page=100" --jq '.[]|[.number,.user.login,.draft,.head.ref,.head.sha[0:9],.updated_at,(.auto_merge!=null)]|@tsv'
+gh api "repos/{owner}/{repo}/pulls/<n>" --jq '[.mergeable_state,.head.sha[0:9]]|@tsv'   # each ready one
+gh api "repos/{owner}/{repo}/commits/<sha>/check-runs" --jq '.check_runs[]|[.name,.status,.conclusion]|@tsv'
+gh api "repos/{owner}/{repo}/actions/runs?status=in_progress&per_page=100" --jq .total_count   # and status=queued
+gh api "repos/{owner}/{repo}/pulls?state=closed&sort=updated&direction=desc&per_page=30" --jq '.[]|select(.merged_at)|[.number,.merged_at]|@tsv'   # merged since the last wake
 ```
 
-(REST, since a cloud session has no GraphQL; one call per command, never a loop.) **Two open pull requests on one
+(REST, since a cloud session has no GraphQL; one call per command, never a loop.) `mergeable_state` reads
+`dirty` (conflicting), `behind`, `blocked` (a required check or rule not yet met), `unstable` (only a
+non-required check failed: treat as green), `clean`, or `unknown` (GitHub hasn't worked it out: read it again at
+the next wake). A check is required when the repo's CLAUDE.md or rulesets name it. **Two open pull requests on one
 item** (the same claimed entry, or titles naming the same bug): the lower number keeps it. Tell the other's
 session to send its findings to the keeper's session, then close its draft; tell the keeper to expect them.
 
@@ -83,7 +91,8 @@ Open no new lane while any of these holds, with the numbers the repo's CLAUDE.md
 Take free items from the top of `next-item --list`. Skip one `next-item` holds for the owner.
 
 **Check each against the open pull requests before giving it out.** Read the files and the mechanism the item
-names, then `gh pr diff <n> --name-only` for the open pull requests near it. An item that would touch the same
+names, then `gh api "repos/{owner}/{repo}/pulls/<n>/files" --jq '.[].filename'` for the open pull requests near
+it. An item that would touch the same
 files or mechanism as an open pull request waits until that one lands (one concern per pull request, never
 stacked on one in review), or goes to that pull request's worker as its next item. Take the next free item
 meanwhile. (start-work runs the same check when the worker claims it.)
@@ -155,11 +164,20 @@ give, and send the findings back to the worker word for word, without weighing t
 ## 5. Watch every open pull request, then wake
 
 Notifications and `SendMessage` replies wake you, and the wake from step 0 does the rest. Never poll `gh` in a
-loop. At each wake, every open pull request of the person's (`@me`: every one of their sessions shares it),
-oldest first, is in one of these, and the first that fits says what to do:
+loop. At each wake, from the census:
 
-- **Merged**: its worker goes on to its follow-ups. One that has ended is resumed by `SendMessage`, or each
-  follow-up goes out as a new item (a cloud task can't be resumed). A worker with none left is idle: step 3.
+**First, the queue as a whole.** When it is long (more ready pull requests than the repo's open-pull-request
+limit, CI backed up as step 2 says, or two that keep conflicting with each other), run the `pr-batch` skill
+yourself on the oldest ready, reviewed ones it finds eligible. One that conflicts stays out of the batch: the
+takeover below lands it alone.
+
+**Then what merged since the last wake**: its worker goes on to its follow-ups. One that has ended is resumed by
+`SendMessage`, or each follow-up goes out as a new item (a cloud task can't be resumed). A worker with none left
+is idle: step 3.
+
+**Then each open pull request of the person's** (their login: every one of their sessions shares it), oldest
+first. The first bullet that fits says what to do:
+
 - **Conflicting (`dirty`), or a required check red on its head.** If no one has pushed to it since you first saw
   it so, its owner gets one message (its worker by `SendMessage`, or a comment on the pull request when the
   worker is unreachable). If it is still unpushed at the next wake, or the worker has ended, or the message
@@ -172,20 +190,20 @@ oldest first, is in one of these, and the first that fits says what to do:
      means someone else pushed: fetch, and leave it to them if their push fixed it.
   4. A red check: read its failed log. When the cause is `main` or the test environment, fix it in a commit named
      for the fix. When it is a defect in the pull request's own change, the fix is work: a worker gets it.
-  5. Re-arm once GitHub's head is your pushed commit, and note on the pull request what you did.
+  5. **A hunk resolved by hand or a fix commit is a change no one has reviewed**: a fresh reviewer agent reviews
+     that delta (the `pr` skill's review step, at the level its impact calls for) before you re-arm, and its
+     findings are fixed first. A rebase that applied cleanly, or only regenerated files, needs none.
+  6. Re-arm once GitHub's head is your pushed commit, and note on the pull request what you did.
 - **Behind, armed and green**: leave it; GitHub merges it once branch protection allows.
 - **Ready, reviewed and green but not armed**: arm it when the repo or the person gave a standing go-ahead to
   land; otherwise tell the person in one line.
-- **The queue is long**: more ready pull requests than the repo's open-pull-request limit, CI backed up (step 2),
-  or two that keep conflicting with each other. Run the `pr-batch` skill yourself on the oldest ready, reviewed
-  ones. A conflicting armed one becomes eligible once you have disarmed it under the rule above.
 - **Open more than 2 hours with nothing above holding it**: find what does (a review not started, a question to
   the person) and send it on once; one waiting on the person is told to them.
-- **A worker silent**, with no worktree activity for an hour, gets one `SendMessage`. Still silent and nothing
-  running on its machine: its pull requests fall under the bullets above, and its unstarted item goes to a new
-  worker once the person agrees to close its draft.
-- **A lane stopped by a usage limit** resumes on the same model, by `SendMessage` or
-  `"${CLAUDE_PLUGIN_ROOT}/scripts/park" resume <n>`, never sent to a new worker.
+
+**Then the workers.** One silent, with no worktree activity for an hour, gets one `SendMessage`. Still silent
+and nothing running on its machine: its pull requests fall under the bullets above, and its unstarted item goes
+to a new worker once the person agrees to close its draft. A lane stopped by a usage limit resumes on the same
+model, by `SendMessage` or `"${CLAUDE_PLUGIN_ROOT}/scripts/park" resume <n>`, never sent to a new worker.
 
 Report to the person only what changed since the last report, in plain words, and end every report with one
 line: **Waiting on you:** each decision or access they owe, or "nothing".

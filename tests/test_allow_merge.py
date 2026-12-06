@@ -76,6 +76,9 @@ def test_anything_riding_along_is_left_to_the_normal_check(command: str) -> None
     [
         # --admin merges past required checks; --body-file reads any local file into the merge commit.
         "gh pr merge 5 --admin",
+        # -R naming a host points gh at another server.
+        "gh pr merge 5 -R evil.example/octo/widgets --squash",
+        "gh pr merge 5 --repo=https://evil.example/octo/widgets",
         "gh pr merge 5 --squash --admin",
         "gh pr merge 5 --admin=true",
         "gh pr merge 5 --body-file notes.txt",
@@ -109,7 +112,7 @@ def test_admin_merges_and_body_files_are_left_to_the_normal_check(
         "gh api --method PUT repos/octo/widgets/pulls/12/ccr/auto_merge -f merge_method=merge",
         "gh api -X DELETE repos/octo/widgets/pulls/12/ccr/auto_merge",
         "gh api -X POST repos/octo/widgets/pulls/12/ccr/ready_for_review",
-        "gh api -X PUT repos/octo/widgets/pulls/12/ccr/auto_merge -f merge_method=rebase --jq .enabled",
+        "gh api -X PUT repos/octo/widgets/pulls/12/ccr/auto_merge -f merge_method=rebase --silent",
         "gh pr ready 12",
         "gh pr ready 12 -R octo/widgets",
     ],
@@ -133,6 +136,12 @@ def test_marking_ready_and_arming_through_rest_are_allowed(command: str) -> None
         "gh api -X PUT repos/octo/widgets/pulls/$N/ccr/auto_merge",
         "gh api -X PUT repos/octo/widgets/pulls/12/ccr/auto_merge -f merge_method=squash --hostname evil.example",
         "gh pr ready 12 --undo; rm x",
+        # gh's jq reads the environment, so an allowed call could print every secret.
+        "gh api -X DELETE repos/octo/widgets/pulls/12/ccr/auto_merge --jq env",
+        "gh api -X DELETE repos/octo/widgets/pulls/12/ccr/auto_merge -q .enabled",
+        # -R naming a host points gh at another server.
+        "gh pr ready 12 -R evil.example/octo/widgets",
+        "gh pr ready 12 --repo https://evil.example/octo/widgets",
     ],
 )
 def test_other_rest_calls_are_left_to_the_normal_check(command: str) -> None:
