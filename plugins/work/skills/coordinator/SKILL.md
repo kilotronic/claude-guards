@@ -35,18 +35,19 @@ waits drops the call. Set things up so none comes:
 - **The repo's allow rules carry the coordinator's calls.** Check `permissions.allow` in its `.claude/settings.json`
   for: `mcp__claude-code-remote__send_message`, `mcp__claude-code-remote__send_later`,
   `mcp__claude-code-remote__create_trigger`, `mcp__claude-code-remote__create_session`,
-  `mcp__claude-code-remote__subscribe_pr_activity`, `SendMessage`, and, for the REST calls a cloud session lands
-  with, rules scoped to the one repo's pull requests and issues, never `Bash(gh api:*)`, which would allow every
-  GitHub write: `Bash(gh api repos/<o>/<r>/:*)` (reads), `Bash(gh api -X PUT repos/<o>/<r>/pulls/:*)`, the same
-  with `-X POST` and `-X DELETE`, and `Bash(gh api -X POST repos/<o>/<r>/issues/:*)` (comments). Missing ones go in a pull request of their own, the coordinator's first, named in one
-  line to the person (a settings change asks them once).
-- **Auto mode**, for this session and the workers: this plugin's hook then lets `gh pr merge`, `gh pr ready` and
-  the REST ready and auto-merge calls through. Ask the person once to pick it if the session is not in it.
+  `mcp__claude-code-remote__subscribe_pr_activity` and `SendMessage`. Missing ones go in a pull request of their
+  own, the coordinator's first, named in one line to the person (a settings change asks them once). **No
+  `gh api` rule**: a `Bash(...:*)` rule matches only how the command starts, and `gh api` takes its method,
+  fields and `--jq` after the route, so even `Bash(gh api repos/<o>/<r>/:*)` allows deleting a branch or ruleset,
+  a direct merge, and `--jq env` (which prints every secret). GitHub calls go through auto mode instead.
+- **Auto mode**, for this session and the workers: its classifier lets reads through, and this plugin's hook
+  lets `gh pr merge`, `gh pr ready` and the REST ready and auto-merge calls through. Ask the person once to pick
+  it if the session is not in it.
 - **Workers inherit the allowances.** A session started with `create_session` gets `extra_allowed_tools` naming
-  the same tools, so its own messages and landing calls don't prompt either.
+  the same tools, so its own messages don't prompt either.
 - **The wake.** In a cloud session: one hourly `create_trigger` bound to this session (hourly is its usual
-  minimum), made first and alone in its turn, plus one `send_later` 30 minutes out at each wake for the half
-  hours. If the trigger is refused or unanswered, the chained `send_later` alone keeps it going. On a machine
+  minimum), made first and alone in its turn, plus one `send_later` 30 minutes out for the half hours, the first
+  at setup, then one at each wake that a `send_later` started, so notifications and replies don't stack more. If the trigger is refused or unanswered, the chained `send_later` alone keeps it going. On a machine
   of the person's, `ScheduleWakeup` under `/loop`, 20 to 30 minutes.
 - **Questions to the person go in the reply, with a push notification.** `AskUserQuestion` blocks the turn until
   it is answered, so use it only right after the person wrote.
@@ -187,7 +188,9 @@ first. The first bullet that fits says what to do:
   3. Disarm, fetch the branch from GitHub (never a local copy), rebase on a fresh `origin/<default>`, resolve each
      hunk by both sides' intent (pr-batch step 2's rules), regenerate generated files with their commands, run
      the repo's quick checks, then push with `--force-with-lease=<branch>:<the sha you fetched>`. A rejected lease
-     means someone else pushed: fetch, and leave it to them if their push fixed it.
+     means someone else pushed: fetch, and leave it to them if their push fixed it. (pr-batch never resolves an
+     armed pull request's conflicts; the coordinator may, because its owner had the message first and the
+     pull request is disarmed before the rebase.)
   4. A red check: read its failed log. When the cause is `main` or the test environment, fix it in a commit named
      for the fix. When it is a defect in the pull request's own change, the fix is work: a worker gets it.
   5. **A hunk resolved by hand or a fix commit is a change no one has reviewed**: a fresh reviewer agent reviews

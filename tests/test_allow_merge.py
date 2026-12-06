@@ -79,6 +79,10 @@ def test_anything_riding_along_is_left_to_the_normal_check(command: str) -> None
         # -R naming a host points gh at another server.
         "gh pr merge 5 -R evil.example/octo/widgets --squash",
         "gh pr merge 5 --repo=https://evil.example/octo/widgets",
+        "gh pr merge 5 -Revil.example/o/r --squash",
+        "gh pr merge 5 -dR evil.example/o/r",
+        "gh pr merge 5 -sRevil.example/o/r",
+        "gh pr merge 5 -Rocto/widgets",
         "gh pr merge 5 --squash --admin",
         "gh pr merge 5 --admin=true",
         "gh pr merge 5 --body-file notes.txt",

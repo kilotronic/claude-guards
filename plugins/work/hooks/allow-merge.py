@@ -59,13 +59,19 @@ def is_plain_merge(command: str) -> bool:
 
 
 def names_no_host(words: list[str]) -> bool:
-    """Each `-R`/`--repo` value is owner/repo: a host in front of it would point gh at another server."""
+    """Each `-R`/`--repo` value is owner/repo: a host in front of it would point gh at another server.
+
+    Only the separate forms `-R x`, `--repo x` and `--repo=x` are read; an attached or clustered `-R` (`-Rx`,
+    `-dR x`) is refused rather than parsed.
+    """
     for i, word in enumerate(words):
         name, _, value = word.partition("=")
         if name in ("-R", "--repo"):
             value = value or (words[i + 1] if i + 1 < len(words) else "")
             if not OWNER_REPO.fullmatch(value):
                 return False
+        elif not word.startswith("--") and word.startswith("-") and "R" in word:
+            return False
     return True
 
 
