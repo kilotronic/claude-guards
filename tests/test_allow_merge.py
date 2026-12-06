@@ -83,6 +83,7 @@ def test_anything_riding_along_is_left_to_the_normal_check(command: str) -> None
         "gh pr merge 5 -dR evil.example/o/r",
         "gh pr merge 5 -sRevil.example/o/r",
         "gh pr merge 5 -Rocto/widgets",
+        "gh pr merge https://evil.example/o/r/pull/5 --squash",
         "gh pr merge 5 --squash --admin",
         "gh pr merge 5 --admin=true",
         "gh pr merge 5 --body-file notes.txt",

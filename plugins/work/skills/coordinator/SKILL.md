@@ -47,8 +47,10 @@ waits drops the call. Set things up so none comes:
   the same tools, so its own messages don't prompt either.
 - **The wake.** In a cloud session: one hourly `create_trigger` bound to this session (hourly is its usual
   minimum), made first and alone in its turn, plus one `send_later` 30 minutes out for the half hours, the first
-  at setup, then one at each wake that a `send_later` started, so notifications and replies don't stack more. If the trigger is refused or unanswered, the chained `send_later` alone keeps it going. On a machine
-  of the person's, `ScheduleWakeup` under `/loop`, 20 to 30 minutes.
+  at setup, then one at each wake that a `send_later` started, so notifications and replies don't stack more.
+  An hourly wake that finds no `send_later` pending makes one. If the trigger is refused or unanswered, the
+  chained `send_later` alone keeps it going. On a machine of the person's, `ScheduleWakeup` under `/loop`, 20 to
+  30 minutes.
 - **Questions to the person go in the reply, with a push notification.** `AskUserQuestion` blocks the turn until
   it is answered, so use it only right after the person wrote.
 

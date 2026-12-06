@@ -72,6 +72,9 @@ def names_no_host(words: list[str]) -> bool:
                 return False
         elif not word.startswith("--") and word.startswith("-") and "R" in word:
             return False
+        elif "://" in word:
+            # A pull request named by URL carries its own host.
+            return False
     return True
 
 
