@@ -76,6 +76,14 @@ def test_anything_riding_along_is_left_to_the_normal_check(command: str) -> None
     [
         # --admin merges past required checks; --body-file reads any local file into the merge commit.
         "gh pr merge 5 --admin",
+        # -R naming a host points gh at another server.
+        "gh pr merge 5 -R evil.example/octo/widgets --squash",
+        "gh pr merge 5 --repo=https://evil.example/octo/widgets",
+        "gh pr merge 5 -Revil.example/o/r --squash",
+        "gh pr merge 5 -dR evil.example/o/r",
+        "gh pr merge 5 -sRevil.example/o/r",
+        "gh pr merge 5 -Rocto/widgets",
+        "gh pr merge https://evil.example/o/r/pull/5 --squash",
         "gh pr merge 5 --squash --admin",
         "gh pr merge 5 --admin=true",
         "gh pr merge 5 --body-file notes.txt",
@@ -97,6 +105,51 @@ def test_anything_riding_along_is_left_to_the_normal_check(command: str) -> None
 def test_admin_merges_and_body_files_are_left_to_the_normal_check(
     command: str,
 ) -> None:
+    assert allow_merge.decide(bash(command)) is None
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        # A cloud session has no GraphQL, so it marks ready and arms through these REST routes.
+        "gh api -X PUT repos/octo/widgets/pulls/12/ccr/auto_merge -f merge_method=squash",
+        "gh api -X PUT repos/octo/widgets/pulls/12/ccr/auto_merge -f merge_method=rebase",
+        "gh api --method PUT repos/octo/widgets/pulls/12/ccr/auto_merge -f merge_method=merge",
+        "gh api -X DELETE repos/octo/widgets/pulls/12/ccr/auto_merge",
+        "gh api -X POST repos/octo/widgets/pulls/12/ccr/ready_for_review",
+        "gh api -X PUT repos/octo/widgets/pulls/12/ccr/auto_merge -f merge_method=rebase --silent",
+        "gh pr ready 12",
+        "gh pr ready 12 -R octo/widgets",
+    ],
+)
+def test_marking_ready_and_arming_through_rest_are_allowed(command: str) -> None:
+    answer = allow_merge.decide(bash(command))
+    assert answer["hookSpecificOutput"]["permissionDecision"] == "allow"
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "gh api -X PUT repos/octo/widgets/pulls/12/merge",
+        "gh api -X PUT repos/octo/widgets/pulls/12/ccr/auto_merge -f merge_method=squash -f admin=true",
+        "gh api -X PUT repos/octo/widgets/pulls/12/ccr/auto_merge --input body.json",
+        "gh api -X PUT repos/octo/widgets/pulls/12/ccr/auto_merge -F merge_method=@file",
+        "gh api -X POST repos/octo/widgets/pulls/12/ccr/convert_to_draft",
+        "gh api -X POST repos/octo/widgets/pulls/12/ccr/ready_for_review/../../merge",
+        "gh api -X DELETE repos/octo/widgets/git/refs/heads/main",
+        "gh api -X PUT repos/octo/widgets/pulls/12/ccr/auto_merge -f merge_method=squash && rm x",
+        "gh api -X PUT repos/octo/widgets/pulls/$N/ccr/auto_merge",
+        "gh api -X PUT repos/octo/widgets/pulls/12/ccr/auto_merge -f merge_method=squash --hostname evil.example",
+        "gh pr ready 12 --undo; rm x",
+        # gh's jq reads the environment, so an allowed call could print every secret.
+        "gh api -X DELETE repos/octo/widgets/pulls/12/ccr/auto_merge --jq env",
+        "gh api -X DELETE repos/octo/widgets/pulls/12/ccr/auto_merge -q .enabled",
+        # -R naming a host points gh at another server.
+        "gh pr ready 12 -R evil.example/octo/widgets",
+        "gh pr ready 12 --repo https://evil.example/octo/widgets",
+    ],
+)
+def test_other_rest_calls_are_left_to_the_normal_check(command: str) -> None:
     assert allow_merge.decide(bash(command)) is None
 
 

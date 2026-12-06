@@ -4,6 +4,17 @@ Follow-ups for this repo's plugins, top first. An entry is deleted, not ticked, 
 
 ## Defects
 
+- **The fresh-review warning misses a cloud session's merge.** `review-check.py` warns only at `gh pr merge`,
+  and reads comments through `gh pr view` (GraphQL), which a cloud session can't call; there an agent arms with
+  `gh api -X PUT .../pulls/<n>/ccr/auto_merge` and gets no warning. Seen 2026-12-06 coordinating partygame, whose
+  cloud workers arm that way. Shape: match the REST arm too, and read comments through `gh api .../issues/<n>/comments`.
+
+- **pr-batch grants every `gh api`, `gh pr` and `git` call while it runs.** Its `allowed-tools` holds
+  `Bash(gh api *)`, `Bash(gh pr *)` and `Bash(git *)`, so a session running it may delete branches or rulesets,
+  print the environment with `--jq env`, or merge with `--admin` without a prompt. The coordinator now runs
+  pr-batch itself. Found by the review of kilotronic/claude-guards#64 on 2026-12-06. Shape: list the exact
+  commands it runs, as the `pr` skill's frontmatter does.
+
 - **The no-verify guard doesn't see the hooks path set through the environment.** `GIT_CONFIG_COUNT=1
 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null git commit -m x` and
   `git --config-env=core.hooksPath=HP commit` commit with no hooks and are allowed: `bypass()` reads only `SKIP=`
