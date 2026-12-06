@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
 
-"""Let agents merge pull requests: a PreToolUse hook that allows a Bash call that is only `gh pr merge …`.
+"""Let agents land pull requests: a PreToolUse hook that allows a Bash call that only merges, marks ready or arms one.
 
 Claude Code's auto mode blocks `gh pr merge` as a destructive action even after the person said yes. In auto
 mode only, this hook answers "allow" for that one command, so an agent told to merge can. It can't see whether
@@ -12,12 +12,19 @@ prompt asks the person.
 Allowed only when the whole command is `gh pr merge` with its own arguments: no `;`, `&&`, `|`, redirection,
 `$(…)`, backticks or newlines, so nothing else can ride along. Never for `--admin` (it merges past required
 checks) or `--body-file`/`-F` (it reads a local file into the merge commit). Anything else gets no answer and the
-normal permission check runs. Standard library only; never fails the call.
+normal permission check runs.
+
+A cloud session has no GraphQL, so `gh pr merge --auto` and `gh pr ready` fail there and it uses REST routes
+instead. The same allow covers `gh pr ready <n>` and exactly these calls, with no other field or flag:
+`gh api -X PUT repos/<o>/<r>/pulls/<n>/ccr/auto_merge -f merge_method=<squash|rebase|merge>`, `-X DELETE` on
+that route (disarm), and `-X POST .../ccr/ready_for_review`. A direct merge route, `--input`, `-F` (which reads
+files), `--hostname` and any other field get no answer. Standard library only; never fails the call.
 """
 
 from __future__ import annotations
 
 import json
+import re
 import shlex
 import sys
 
@@ -48,18 +55,78 @@ def is_plain_merge(command: str) -> bool:
     return not any(is_refused_flag(word) for word in words[3:])
 
 
+# The REST routes a cloud session lands a pull request with, by method.
+CCR_ROUTE = re.compile(r"repos/[\w.-]+/[\w.-]+/pulls/\d+/ccr/(auto_merge|ready_for_review)")
+CCR_METHODS = {
+    ("PUT", "auto_merge"),
+    ("DELETE", "auto_merge"),
+    ("POST", "ready_for_review"),
+}
+MERGE_FIELD = re.compile(r"merge_method=(squash|rebase|merge)")
+
+
+def is_plain_ready(words: list[str]) -> bool:
+    if words[:3] != ["gh", "pr", "ready"]:
+        return False
+    rest = words[3:]
+    if rest and rest[0].isdigit():
+        rest = rest[1:]
+    return rest == [] or (len(rest) == 2 and rest[0] in ("-R", "--repo"))
+
+
+def is_plain_ccr_call(words: list[str]) -> bool:
+    if words[:2] != ["gh", "api"]:
+        return False
+    method = route = None
+    fields = []
+    rest = words[2:]
+    while rest:
+        word = rest.pop(0)
+        if word in ("-X", "--method") and rest:
+            method = rest.pop(0)
+        elif word in ("-f", "--raw-field") and rest:
+            fields.append(rest.pop(0))
+        elif word in ("-q", "--jq", "--silent"):
+            if word != "--silent":
+                if not rest:
+                    return False
+                rest.pop(0)
+        elif route is None and not word.startswith("-"):
+            route = word
+        else:
+            return False
+    found = CCR_ROUTE.fullmatch(route or "")
+    if not found or (method, found.group(1)) not in CCR_METHODS:
+        return False
+    if method == "PUT":
+        return len(fields) == 1 and bool(MERGE_FIELD.fullmatch(fields[0]))
+    return not fields
+
+
+def lands_a_pull_request(command: str) -> bool:
+    if is_plain_merge(command):
+        return True
+    if UNSAFE & set(command):
+        return False
+    try:
+        words = shlex.split(command)
+    except ValueError:
+        return False
+    return is_plain_ready(words) or is_plain_ccr_call(words)
+
+
 def decide(event: dict) -> dict | None:
     # Outside auto mode the permission prompt is the person's go-ahead: an allow here would skip it.
     if event.get("tool_name") != "Bash" or event.get("permission_mode") != "auto":
         return None
     command = (event.get("tool_input") or {}).get("command") or ""
-    if not is_plain_merge(command):
+    if not lands_a_pull_request(command):
         return None
     return {
         "hookSpecificOutput": {
             "hookEventName": "PreToolUse",
             "permissionDecision": "allow",
-            "permissionDecisionReason": "work: agents may merge pull requests (gh pr merge only)",
+            "permissionDecisionReason": "work: agents may land pull requests (gh pr merge, gh pr ready, or the ccr ready/auto_merge routes)",
         }
     }
 

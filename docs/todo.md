@@ -4,6 +4,11 @@ Follow-ups for this repo's plugins, top first. An entry is deleted, not ticked, 
 
 ## Defects
 
+- **The fresh-review warning misses a cloud session's merge.** `review-check.py` warns only at `gh pr merge`,
+  and reads comments through `gh pr view` (GraphQL), which a cloud session can't call; there an agent arms with
+  `gh api -X PUT .../pulls/<n>/ccr/auto_merge` and gets no warning. Seen 2026-12-06 coordinating partygame, whose
+  cloud workers arm that way. Shape: match the REST arm too, and read comments through `gh api .../issues/<n>/comments`.
+
 - **The no-verify guard doesn't see the hooks path set through the environment.** `GIT_CONFIG_COUNT=1
 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null git commit -m x` and
   `git --config-env=core.hooksPath=HP commit` commit with no hooks and are allowed: `bypass()` reads only `SKIP=`

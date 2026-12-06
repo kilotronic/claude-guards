@@ -214,7 +214,7 @@ def test_the_work_hooks_answer_together_an_allow_and_a_warning(tmp_path: Path) -
     answer = json.loads(done.stdout)
     specific = answer["hookSpecificOutput"]
     assert specific["permissionDecision"] == "allow"
-    assert "agents may merge" in specific["permissionDecisionReason"]
+    assert "agents may land" in specific["permissionDecisionReason"]
     assert "fresh-review comment" in specific["additionalContext"]
     assert "fresh-review comment" in answer["systemMessage"]
 

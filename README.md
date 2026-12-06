@@ -331,7 +331,11 @@ On a Bash call the work plugin's Bash hooks (`allow-merge.py`, `review-check.py`
   and never `--admin` or `--body-file` (`-F`). It allows every such merge, in any repo the agent can reach: it
   can't see whether the person said yes, so a repo that wants to be asked first says so in its written rules,
   and the agent asks. In other permission modes it says nothing, and the usual prompt asks the person. The
-  guards plugin's `no-admin-merge` refuses `--admin` on its own.
+  guards plugin's `no-admin-merge` refuses `--admin` on its own. The same allow covers `gh pr ready <n>` and,
+  for a cloud session (which has no GraphQL), exactly the REST calls that mark ready and arm or disarm
+  auto-merge: `gh api -X PUT repos/<o>/<r>/pulls/<n>/ccr/auto_merge -f merge_method=<method>`, `-X DELETE` on
+  that route, and `-X POST .../ccr/ready_for_review`. A direct merge route, `--input`, `-F` and any other field
+  get no answer.
 - **Merges are checked for a fresh review** (`review-check.py`). Before `gh pr merge`, with or without
   `--auto`, it reads the pull request's comments once and looks for the reviewer's comment from the `pr`
   skill's step 5: one starting with the agent line, `🤖 **Agent update**` (any agent comment counts, even a status update or a review of an older commit). With

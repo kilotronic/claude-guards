@@ -101,6 +101,45 @@ def test_admin_merges_and_body_files_are_left_to_the_normal_check(
 
 
 @pytest.mark.parametrize(
+    "command",
+    [
+        # A cloud session has no GraphQL, so it marks ready and arms through these REST routes.
+        "gh api -X PUT repos/octo/widgets/pulls/12/ccr/auto_merge -f merge_method=squash",
+        "gh api -X PUT repos/octo/widgets/pulls/12/ccr/auto_merge -f merge_method=rebase",
+        "gh api --method PUT repos/octo/widgets/pulls/12/ccr/auto_merge -f merge_method=merge",
+        "gh api -X DELETE repos/octo/widgets/pulls/12/ccr/auto_merge",
+        "gh api -X POST repos/octo/widgets/pulls/12/ccr/ready_for_review",
+        "gh api -X PUT repos/octo/widgets/pulls/12/ccr/auto_merge -f merge_method=rebase --jq .enabled",
+        "gh pr ready 12",
+        "gh pr ready 12 -R octo/widgets",
+    ],
+)
+def test_marking_ready_and_arming_through_rest_are_allowed(command: str) -> None:
+    answer = allow_merge.decide(bash(command))
+    assert answer["hookSpecificOutput"]["permissionDecision"] == "allow"
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "gh api -X PUT repos/octo/widgets/pulls/12/merge",
+        "gh api -X PUT repos/octo/widgets/pulls/12/ccr/auto_merge -f merge_method=squash -f admin=true",
+        "gh api -X PUT repos/octo/widgets/pulls/12/ccr/auto_merge --input body.json",
+        "gh api -X PUT repos/octo/widgets/pulls/12/ccr/auto_merge -F merge_method=@file",
+        "gh api -X POST repos/octo/widgets/pulls/12/ccr/convert_to_draft",
+        "gh api -X POST repos/octo/widgets/pulls/12/ccr/ready_for_review/../../merge",
+        "gh api -X DELETE repos/octo/widgets/git/refs/heads/main",
+        "gh api -X PUT repos/octo/widgets/pulls/12/ccr/auto_merge -f merge_method=squash && rm x",
+        "gh api -X PUT repos/octo/widgets/pulls/$N/ccr/auto_merge",
+        "gh api -X PUT repos/octo/widgets/pulls/12/ccr/auto_merge -f merge_method=squash --hostname evil.example",
+        "gh pr ready 12 --undo; rm x",
+    ],
+)
+def test_other_rest_calls_are_left_to_the_normal_check(command: str) -> None:
+    assert allow_merge.decide(bash(command)) is None
+
+
+@pytest.mark.parametrize(
     "mode", ["default", "acceptEdits", "plan", "bypassPermissions", "", None]
 )
 def test_outside_auto_mode_the_person_is_asked_as_usual(mode: str | None) -> None:
