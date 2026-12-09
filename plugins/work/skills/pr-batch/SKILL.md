@@ -63,9 +63,17 @@ progress: see "not being changed" in step 1.
 - **Only one session batches a repository at a time.** The claim is the batch's own open pull request, on a
   branch starting `batch/`. Before starting, look for one in flight:
   `gh pr list --state open --json number,headRefName,author,updatedAt --jq '.[]|select(.headRefName|startswith("batch/"))'`.
-  If one is open, stop, unless it is abandoned: whatever its title, no push for 2 hours and its session is not
-  running (check, or ask your person). Release an abandoned one of yours as below, which reopens the originals
-  it closed (its description lists them), then go on; someone else's is theirs to release.
+  This session's own is the one whose number it recorded in its scratchpad file (step 2); every session
+  is the same `@me`, so the author can't tell them apart. If another session's is open, stop, unless it is
+  abandoned: whatever its title, no push for 2 hours and its session is not running (check, or ask your person). Release an abandoned one of yours as below, which reopens
+  the originals it closed (its description lists them), then go on; someone else's is theirs to release.
+- **Start the next batch without waiting for the last to land.** A batch can take an hour or more in CI. So once
+  this session's batch is open and its originals are closed, the session may build another from the eligible pull
+  requests that no open batch holds (an open batch's description lists the ones it lands). When the earlier one
+  merges, the later one reads `BEHIND` and rebases as step 3 says. Leave out of the later batch any pull request
+  that touches a file the open batch changes, unless both changes only delete entries (two todo entries, say):
+  keep that one, and expect step 3's rebase to stop on that file, resolved by keeping both deletions. A todo-file
+  repo's claims commit always touches the todo file, so expect that stop there too.
 - **Release the claim** whenever you stop after opening the batch pull request (lost the tie, fewer than 2 left,
   gave up, or abandoned): reopen each original it closed, as step 4 says, then
   `gh pr close <combined> --delete-branch --comment "<why>"`, remove the worktree and `git branch -D` the branch.
@@ -127,38 +135,55 @@ git fetch origin
 git worktree add ../<repo>-batch-<date> -b batch/<date>-<n1>-<n2>-... origin/main
 ```
 
-Then the repo's own set-up in that worktree (its README or CLAUDE.md), so its commit hooks run.
+Then the repo's own set-up in that worktree (its README or CLAUDE.md), so its quick checks can run.
 
 **In a todo-file repo, the first commit carries the claims.** An original's claim is the mark on its entry, and
 its squash deletes the entry outright, so once the originals close no open pull request would carry the mark,
 and `next-item` would offer the item as free while the batch is open. So first put each original's claim mark on
 its entry (`next-item --list` shows the claims and their pull requests) and commit that as
-`chore: carry the batched pull requests' claims`. Each original's squash then conflicts on its entry's line:
+`chore: carry the batched pull requests' claims`. Each original's replay then conflicts on its entry's line:
 that conflict is expected, and resolves by deleting that entry, as the original did, while keeping every other
 line the original changed in the same place (a follow-up entry it added, say).
 
-**One commit per original**, oldest first (a stack bottom first), the way a squash merge would have made it:
+**One commit per original**, oldest first (a stack bottom first), the way a squash merge would have made it,
+**without running the commit hooks again**: each original's content already passed them on its own branch, and
+running them on every batched commit can take minutes each. Replay the original's own commits onto the batch (a
+rebase runs no commit hooks), then fold them into one commit with `--no-verify`. The guards allow that fold
+because its content is exactly what was replayed. They refuse `git merge --squash` followed by
+`git commit --no-verify`, which looks like new content, so don't use it:
 
 ```bash
-git merge --squash <head sha>
-git commit --author="<original author>" -m "<pull request title> (#<n>)" -m "<one-paragraph summary from its body>" \
-  -m "Co-authored-by: <each other author of its commits>"
+# By the sha, detached: the original's branch may be checked out in another worktree.
+git rebase --onto <batch branch> "$(git merge-base origin/main <head sha>)" <head sha>
 ```
 
-Keep the original author, so the history and any author check stay true. **A stacked pull request** is applied
-as **only its own change**: the difference from the head of the pull request below it to its own head. Squashing
-its whole head brings in the one below a second time, and every line it changes there turns into a false
-conflict:
+The batch branch stays where it was while the rebase is detached. Then, as a separate command (the guard refuses
+`--no-verify` in a command that also rebased):
+
+```bash
+git reset --soft <batch branch>
+git commit --no-verify --author="<original author>" -m "<pull request title> (#<n>)" \
+  -m "<one-paragraph summary from its body>" -m "Co-authored-by: <each other author of its commits>"
+git checkout -B <batch branch>   # move the batch branch onto the new commit
+```
+
+Keep the original author, so the history and any author check stay true. The rebase leaves out an original's
+merge commits (of `main` into it, say). **A stacked pull request** is applied as **only its own change**: give
+the head of the pull request below it in place of the merge base. Replaying its whole branch brings in the one
+below a second time, and every line it changes there turns into a false conflict:
 
 ```bash
 git merge-base --is-ancestor <head of the one below> <head sha>   # the stack holds together
-git diff --binary <head of the one below> <head sha> | git apply --3way --index
+git rebase --onto <batch branch> <head of the one below> <head sha>
 ```
 
 If the stack doesn't hold together (the one below was pushed again since), drop that pull request and those
 stacked on it: its diff would undo the newer changes below it.
 
-An empty squash means the pull request already landed meanwhile: drop it.
+Just before replaying each original, check it is still open with its recorded head SHA; one that merged or
+moved meanwhile is dropped (a multi-commit original that was squash-merged would otherwise conflict in the
+replay). Nothing to commit after the `reset --soft` also means it already landed: drop it, and
+`git checkout <batch branch>` to leave the detached commit.
 
 **On a conflict**, resolve each hunk by **both pull requests' intent** (read both diffs and bodies), never by
 picking a side:
@@ -168,19 +193,22 @@ picking a side:
 - A generated file (a lockfile, generated docs) is regenerated with its command, never merged by hand.
 - The repo's CLAUDE.md may give more rules; they win.
 
-A conflict you cannot resolve with confidence (two designs that contradict): undo it with `git reset --merge`
-(`git merge --abort` doesn't work after `--squash`), **drop that pull request from the batch** with those
+The rebase stops on each replayed commit that conflicts: resolve it, `git add` the files and
+`git -c core.editor=true rebase --continue` (without the setting it opens an editor). A conflict you cannot
+resolve with confidence (two designs that contradict): `git rebase --abort`, then `git checkout <batch branch>`
+(the abort leaves you detached on the original's head), **drop that pull request from the batch** with those
 stacked on it, and say why.
 
-**Let CI run the full suites.** Once the conflicts are resolved, run only the repo's quick checks (its linter,
-and a parse or compile of each changed file), which take seconds and catch a broken merge before a CI round trip.
+**Let CI run the full suites.** No hook has seen the hunks you resolved by hand. Once the branch is built, run
+the repo's quick checks once (its linter, and a parse or compile of each changed file) on those files, or on
+every changed file when that is as quick. They take seconds and catch a broken merge before a CI round trip.
 When CI fails, read the log and fix it in a commit named for what it fixes, authored by you.
 
 Fewer than 2 left at any point: stop. `--dry-run` stops here too: report the chosen pull requests, the skipped
 ones and why, each conflict and how it was resolved, and the check results. Remove the worktree and
 `git branch -D` the branch.
 
-**Claim the batch:** look once more for an open `batch/` pull request (step 0); none, so push the branch and open
+**Claim the batch:** look once more for another session's open `batch/` pull request (step 0); none, so push the branch and open
 the combined pull request, ready and not armed, with its real title and description, in plain words. When none
 of the batched pull requests carries a claim mark (each has the line `No backlog item: the owner asked for this directly.` in its description), end the
 batch's description with that line too, or this plugin's `claim-before-pr` hook refuses `gh pr create`:
@@ -192,8 +220,8 @@ The originals are closed while this runs, and reopened if it has to give one bac
 Closes #<issue> ...   (for each issue an original closed)
 ```
 
-Then look again: if another `batch/` pull request is open, the lower number wins; if yours is the higher one,
-release the claim (step 0) and stop.
+Record its number in the scratchpad file (step 1). Then look again: if another session's `batch/` pull request
+is open, the lower number wins; if yours is the higher one, release the claim (step 0) and stop. This session's own earlier batch is no rival (step 0).
 
 **In an issues repo**, the issues keep their assignees, and the `Closes` lines above close them when the batch
 merges. Where the repo's issue rules ask for an update on the issue, say there that its work moved to the
@@ -285,4 +313,4 @@ open pull request based on it (`git push origin --delete <head>`); someone else'
 
 Clean up as the `pr` skill's M4 says: `next-item merged <batch branch>`, then remove the batch worktree and
 `git branch -D` its branch. Report the merged commit, each original's fate, and anything the merge starts on
-`main` (a deploy, if the repo's CLAUDE.md says so). If eligible pull requests remain, offer the next batch.
+`main` (a deploy, if the repo's CLAUDE.md says so). If eligible pull requests remain and step 0 didn't already start the next batch, start or offer it.
