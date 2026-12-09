@@ -14,8 +14,9 @@ allowed-tools: Bash(git *), Bash(gh pr *), Bash(gh run *), Bash(gh repo view*), 
 
 `next-item` and `pr-batch` are this plugin's commands: run them as `"${CLAUDE_PLUGIN_ROOT}/scripts/next-item"` and
 `"${CLAUDE_PLUGIN_ROOT}/scripts/pr-batch"`, which work whether or not the plugin's SessionStart hook put them on
-`PATH`. `pr-batch` does this skill's GitHub and git chores through GitHub's REST API (Claude Code's cloud
-sessions refuse GraphQL, which `gh pr` uses); `pr-batch --help` lists them.
+`PATH`. `pr-batch` does this skill's GitHub and git chores through GitHub's REST API, so they work where GraphQL
+(which `gh pr` uses) is refused, as in Claude Code's cloud sessions; there, do the steps below that still say
+`gh pr` with `gh api` REST routes. `pr-batch --help` lists its chores.
 
 Each pull request runs the repo's checks, again on every push, and often a deploy when it merges. Ten pull
 requests landing one by one means at least ten check runs; one combined pull request means one. Batch when the
@@ -93,8 +94,9 @@ Read only; change nothing on GitHub in this step.
 pr-batch candidates [<n> ...]   # each pull request your person named, by number
 ```
 
-It prints each open pull request of yours, oldest first, with a verdict: `eligible`, `green: merge it alone`, or
-why it is left out. It checks the rules below marked (✓); you check the rest. Eligible:
+It prints every open pull request, oldest first (someone else's marked as such), with a verdict: `eligible`, `green: merge it alone`, or
+why it is left out. It warns when the default branch requires no checks: then nothing reads as failed or
+green, so look at each one's checks yourself. It checks the rules below marked (✓); you check the rest. Eligible:
 
 - (✓) yours, or named by your person (above);
 - (✓) not a draft (a draft says its work isn't done), not from a fork, no `do-not-batch` label;
@@ -179,7 +181,7 @@ pr-batch message <file> <n> > <message file>   # a stacked one: --base <head of 
 
 It holds the pull request's title with `(#<n>)` as the subject; then **every reason the original's own commits
 gave**, the body of each under its subject when there are several, leaving out its own `chore: claim` commit and
-every trailer; then `Co-authored-by:` for each other author. Add this session's own trailers if the repo wants
+its co-author, session and sign-off trailers; then `Co-authored-by:` for each other author. Add this session's own trailers if the repo wants
 them.
 
 With a rebase merge this is the text that lands on `main`. The description is not enough: a fix-round commit often
@@ -254,6 +256,9 @@ recorded head SHA (it names one that merged or moved meanwhile: rebuild without 
 pr-batch close <combined> <file>   # comments, closes, and cancels the runs still going on its recorded head
 ```
 
+Run it from the batch branch: it closes only the originals that branch has a commit for, so one dropped in step 2
+stays open, and it says which close GitHub refused.
+
 Close them, don't park them as drafts: a draft keeps its checks running and keeps showing as work to do.
 Closing also turns auto-merge off, so the comment notes whether it was on. Never delete their branches or change
 their bases (stacked pull requests above would close, and a reopened one must be as it was). Do all of this
@@ -317,6 +322,10 @@ each original's own commit (the merge rewrites SHAs; look for its `(#<n>)` subje
 ```bash
 pr-batch landed <combined> <file>   # comments "Landed in #<combined> as <sha>." on each; exits 1 if one is missing
 ```
+
+It looks only at commits made since `record` ran. With `--squash` it finds each `(#<n>)` in the one commit's
+message, which GitHub's default squash message fills with the batch's commit subjects: keep that default when
+the merge asks for a message.
 
 Reopen (and comment on) any original whose work is not on `main`; one its owner took back is theirs. A pull request dropped from
 the batch after it was closed is reopened as soon as it is dropped, with the reason. Re-point each open pull

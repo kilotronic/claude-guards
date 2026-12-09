@@ -21,15 +21,18 @@ OLD = "2026-12-09T11:00:00Z"
 class FakeGitHub:
     """Answers GETs from a dict of routes and logs every call."""
 
-    def __init__(self, routes: dict) -> None:
+    def __init__(self, routes: dict, failing: frozenset = frozenset()) -> None:
         self.routes = routes
+        self.failing = failing
         self.calls: list[tuple[str, str, dict | None]] = []
 
     def __call__(
         self, route: str, method: str = "GET", fields: dict | None = None
     ) -> object:
         self.calls.append((method, route, fields))
-        return self.routes.get(route) if method == "GET" else {}
+        if method != "GET":
+            return None if route in self.failing else {}
+        return self.routes.get(route)
 
     def writes(self) -> list[tuple[str, str, dict | None]]:
         return [c for c in self.calls if c[0] != "GET"]
@@ -253,17 +256,24 @@ def test_a_stacked_original_s_message_starts_at_the_one_below(tmp_path: Path) ->
     )
 
 
-def test_close_leaves_an_original_that_moved_and_cancels_only_the_recorded_head_s_runs() -> (
-    None
-):
+def test_close_closes_only_originals_in_the_batch_branch_at_their_recorded_head(
+    tmp_path: Path,
+) -> None:
+    """#2 moved since it was recorded; #3 was dropped from the batch in step 2, so the branch has no commit for
+    it; #4's close is refused. Only #1 is closed, and only its recorded head's unfinished run is cancelled."""
+    repo = scratch(tmp_path)
+    git(repo.root, "switch", "-q", "-c", "batch")
+    for n in (1, 2, 4):
+        commit(repo.root, f"f{n}", f"fix: thing {n} (#{n})")
     originals = [
         {"number": 1, "sha": "sha1", "head": "b1", "armed": True},
         {"number": 2, "sha": "old2", "head": "b2", "armed": False},
+        {"number": 3, "sha": "sha3", "head": "b3", "armed": True},
+        {"number": 4, "sha": "sha4", "head": "b4", "armed": False},
     ]
     api = FakeGitHub(
         {
-            f"repos/{SLUG}/pulls/1": pull(1),
-            f"repos/{SLUG}/pulls/2": pull(2),
+            **{f"repos/{SLUG}/pulls/{n}": pull(n) for n in (1, 2, 3, 4)},
             f"repos/{SLUG}/actions/runs?branch=b1&per_page=20": {
                 "workflow_runs": [
                     {"id": 7, "status": "queued", "head_sha": "sha1"},
@@ -271,31 +281,82 @@ def test_close_leaves_an_original_that_moved_and_cancels_only_the_recorded_head_
                     {"id": 9, "status": "in_progress", "head_sha": "other"},
                 ]
             },
-        }
+        },
+        failing=frozenset({f"repos/{SLUG}/pulls/4"}),
     )
-    lines = pr_batch.close(api, SLUG, 50, originals)
+    lines = pr_batch.close(api, repo, 50, originals)
     assert lines[0] == "#1: closed; cancelled 1 run(s)"
-    assert lines[1].startswith("#2: not closed")
+    assert lines[1].startswith("#2: not closed: it moved")
+    assert lines[2].startswith("#3: not closed: the batch branch has no commit for it")
+    assert lines[3].startswith("#4: NOT closed: GitHub refused")
     writes = api.writes()
-    assert [w[:2] for w in writes] == [
+    assert [w[:2] for w in writes][:3] == [
         ("POST", f"repos/{SLUG}/issues/1/comments"),
         ("PATCH", f"repos/{SLUG}/pulls/1"),
         ("POST", f"repos/{SLUG}/actions/runs/7/cancel"),
     ]
     assert "Auto-merge was on" in writes[0][2]["body"]
+    assert not [w for w in writes if "/3" in w[1]]
 
 
 def test_landed_names_each_commit_and_flags_one_not_on_the_default_branch(
     tmp_path: Path,
 ) -> None:
     repo = scratch(tmp_path)
+    commit(repo.root, "old", "fix: an old thing that cites (#1)")
+    main_at = git(repo.root, "rev-parse", "HEAD")
     sha = commit(repo.root, "a", "fix: ring the bell (#11)")
     git(repo.root, "update-ref", "refs/remotes/origin/main", "HEAD")
     api = FakeGitHub({})
-    lines, every = pr_batch.landed(api, repo, 50, [{"number": 11}, {"number": 1}])
+    originals = [{"number": 11, "main_at": main_at}, {"number": 1, "main_at": main_at}]
+    lines, every = pr_batch.landed(api, repo, 50, originals)
     assert lines == [f"#11: landed as {sha[:len(lines[0].split()[-1])]}",
                      "#1: NOT on origin/main: reopen it, with the reason"]  # fmt: skip
     assert every is False
     (write,) = api.writes()
     assert write[1] == f"repos/{SLUG}/issues/11/comments"
     assert write[2]["body"].startswith(f"Landed in #50 as {sha[:7]}")
+
+
+def test_classic_branch_protection_s_required_checks_count_too() -> None:
+    """A repo without rulesets requires its checks in branch protection; a red pull request there is its owner's."""
+    api = github(
+        [pull(1)],
+        **{
+            f"repos/{SLUG}/rules/branches/main": [],
+            f"repos/{SLUG}/branches/main/protection/required_status_checks": {
+                "contexts": ["ci"]
+            },
+            f"repos/{SLUG}/commits/sha1/check-runs?per_page=100": checks(
+                ("ci", "failure", 11)
+            ),
+            f"repos/{SLUG}/actions/runs?check_suite_id=11": {
+                "workflow_runs": [{"conclusion": "failure"}]
+            },
+        },
+    )
+    assert verdicts(api)[1] == "a required check failed: its owner's"
+
+
+def test_an_unrelated_workflow_still_running_does_not_hide_a_failure() -> None:
+    api = github(
+        [pull(1)],
+        **{
+            f"repos/{SLUG}/commits/sha1/check-runs?per_page=100": checks(
+                ("ci", "failure", 11)
+            ),
+            f"repos/{SLUG}/actions/runs?check_suite_id=11": {
+                "workflow_runs": [{"conclusion": "failure", "workflow_id": 5}]
+            },
+            f"repos/{SLUG}/actions/runs?head_sha=sha1&per_page=20": {
+                "workflow_runs": [{"status": "in_progress", "workflow_id": 6}]
+            },
+        },
+    )
+    assert verdicts(api)[1] == "a required check failed: its owner's"
+
+
+def test_the_issues_an_original_closes_come_from_its_closing_keywords() -> None:
+    body = "Fixes #12 and closes #3.\nResolved: #4\nSee #5. Also fix: #6, closes example/other#7"
+    assert pr_batch.closing_issues(body) == [3, 4, 6, 12]
+    assert pr_batch.closing_issues(None) == []
