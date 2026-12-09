@@ -162,12 +162,16 @@ The batch branch stays where it was while the rebase is detached. Then, as a sep
 
 ```bash
 git reset --soft <batch branch>
-git commit --no-verify --author="<original author>" -m "<pull request title> (#<n>)" \
-  -m "<one-paragraph summary from its body>" -m "Co-authored-by: <each other author of its commits>"
+git commit --no-verify --author="<original author>" -F <message file>
 git checkout -B <batch branch>   # move the batch branch onto the new commit
 ```
 
-Keep the original author, so the history and any author check stay true. The rebase leaves out an original's
+The message file holds the pull request's title with `(#<n>)` as its subject, then **every reason its own commits
+gave**: the body of each, under that commit's subject when there are several, leaving out its claim commit and
+their trailers, then `Co-authored-by:` for each other author of its commits. With a rebase merge this is the text
+that lands on `main`, and a pull request's description or a single commit's body is not enough: a fix-round commit
+often carries a reason no other commit gives. Keep the original author, so the history and any author check stay
+true. The rebase leaves out an original's
 merge commits (of `main` into it, say). **A stacked pull request** is applied as **only its own change**: give
 the head of the pull request below it in place of the merge base. Replaying its whole branch brings in the one
 below a second time, and every line it changes there turns into a false conflict:
