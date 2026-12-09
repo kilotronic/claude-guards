@@ -1,0 +1,301 @@
+# SPDX-License-Identifier: MIT
+
+"""`pr-batch`: the verdicts it gives each pull request, the folded commit's message, and the closing and landing
+notes, against a fake GitHub and a real scratch git repository."""
+
+from __future__ import annotations
+
+import calendar
+import os
+import subprocess
+from pathlib import Path
+from types import SimpleNamespace
+
+import pr_batch
+
+SLUG = "example/widgets"
+NOW = calendar.timegm((2026, 12, 9, 12, 0, 0, 0, 0, 0))
+OLD = "2026-12-09T11:00:00Z"
+
+
+class FakeGitHub:
+    """Answers GETs from a dict of routes and logs every call."""
+
+    def __init__(self, routes: dict) -> None:
+        self.routes = routes
+        self.calls: list[tuple[str, str, dict | None]] = []
+
+    def __call__(
+        self, route: str, method: str = "GET", fields: dict | None = None
+    ) -> object:
+        self.calls.append((method, route, fields))
+        return self.routes.get(route) if method == "GET" else {}
+
+    def writes(self) -> list[tuple[str, str, dict | None]]:
+        return [c for c in self.calls if c[0] != "GET"]
+
+
+def git(root: Path, *args: str) -> str:
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env.update(
+        GIT_AUTHOR_NAME="Ann", GIT_AUTHOR_EMAIL="ann@example.com",
+        GIT_COMMITTER_NAME="Ann", GIT_COMMITTER_EMAIL="ann@example.com",
+    )  # fmt: skip
+    return subprocess.run(
+        ["git", *args], cwd=root, env=env, capture_output=True, text=True, check=True
+    ).stdout.strip()
+
+
+def commit(root: Path, name: str, message: str) -> str:
+    (root / name).write_text(name + "\n")
+    git(root, "add", name)
+    git(root, "commit", "-q", "-m", message)
+    return git(root, "rev-parse", "HEAD")
+
+
+def scratch(tmp_path: Path) -> SimpleNamespace:
+    root = tmp_path / "repo"
+    root.mkdir()
+    git(root, "init", "-q", "-b", "main")
+    commit(root, "base", "chore: start")
+    git(root, "update-ref", "refs/remotes/origin/main", "HEAD")
+    return SimpleNamespace(root=root, ref="origin/main", slug=SLUG)
+
+
+def pull(n: int, **over: object) -> dict:
+    pr = {
+        "number": n,
+        "state": "open",
+        "title": f"fix: thing {n}",
+        "user": {"login": "me"},
+        "draft": False,
+        "labels": [],
+        "base": {"ref": "main"},
+        "head": {"sha": f"sha{n}", "ref": f"b{n}", "repo": {"full_name": SLUG}},
+        "updated_at": OLD,
+        "created_at": OLD,
+        "auto_merge": None,
+    }
+    pr.update(over)
+    return pr
+
+
+def checks(*runs: tuple[str, str, int]) -> dict:
+    """(name, conclusion, suite id) per run, newest last."""
+    return {
+        "check_runs": [
+            {"name": name, "conclusion": c, "started_at": f"2026-12-09T10:0{i}:00Z", "id": i,
+             "check_suite": {"id": suite}}
+            for i, (name, c, suite) in enumerate(runs)
+        ]
+    }  # fmt: skip
+
+
+def github(prs: list[dict], **extra: object) -> FakeGitHub:
+    routes: dict = {
+        "user": {"login": "me"},
+        f"repos/{SLUG}/pulls?state=open&per_page=100": prs,
+        f"repos/{SLUG}/rules/branches/main": [
+            {"type": "required_status_checks",
+             "parameters": {"required_status_checks": [{"context": "ci"}]}}
+        ],
+    }  # fmt: skip
+    for pr in prs:
+        routes[f"repos/{SLUG}/commits/{pr['head']['sha']}"] = {
+            "commit": {"committer": {"date": OLD}}
+        }
+        routes.setdefault(
+            f"repos/{SLUG}/commits/{pr['head']['sha']}/check-runs?per_page=100",
+            checks(),
+        )
+    routes.update(extra)
+    return FakeGitHub(routes)
+
+
+def verdicts(api: FakeGitHub, named: set[int] = frozenset()) -> dict[int, str]:
+    return {
+        n: why for n, why, _ in pr_batch.candidates(api, SLUG, "main", set(named), NOW)
+    }
+
+
+def test_a_required_check_that_failed_inside_a_cancelled_run_counts_as_pending() -> (
+    None
+):
+    """A push supersedes a run: its `ci` aggregator reports failure though nothing failed. That pull request is
+    still eligible; one whose run really failed is its owner's."""
+    api = github(
+        [pull(1), pull(2)],
+        **{
+            f"repos/{SLUG}/commits/sha1/check-runs?per_page=100": checks(
+                ("ci", "failure", 11)
+            ),
+            f"repos/{SLUG}/actions/runs?check_suite_id=11": {
+                "workflow_runs": [{"conclusion": "cancelled"}]
+            },
+            f"repos/{SLUG}/commits/sha2/check-runs?per_page=100": checks(
+                ("ci", "failure", 22)
+            ),
+            f"repos/{SLUG}/actions/runs?check_suite_id=22": {
+                "workflow_runs": [{"conclusion": "failure"}]
+            },
+        },
+    )
+    got = verdicts(api)
+    assert got[1] == "eligible"
+    assert got[2] == "a required check failed: its owner's"
+
+
+def test_a_failure_with_a_newer_run_still_going_on_the_same_commit_is_pending() -> None:
+    """A re-run or a dispatched run on the same head may pass; until it ends the failure isn't final."""
+    api = github(
+        [pull(1)],
+        **{
+            f"repos/{SLUG}/commits/sha1/check-runs?per_page=100": checks(
+                ("ci", "failure", 11)
+            ),
+            f"repos/{SLUG}/actions/runs?check_suite_id=11": {
+                "workflow_runs": [{"conclusion": "failure"}]
+            },
+            f"repos/{SLUG}/actions/runs?head_sha=sha1&per_page=20": {
+                "workflow_runs": [{"status": "in_progress"}, {"status": "completed"}]
+            },
+        },
+    )
+    assert verdicts(api)[1] == "eligible"
+
+
+def test_the_newest_run_of_a_check_decides_and_all_green_merges_alone() -> None:
+    api = github(
+        [pull(1)],
+        **{
+            f"repos/{SLUG}/commits/sha1/check-runs?per_page=100": checks(
+                ("ci", "failure", 11), ("ci", "success", 12)
+            )
+        },
+    )
+    assert verdicts(api)[1] == "green: merge it alone"
+
+
+def test_what_is_left_out_and_why() -> None:
+    fresh = pull(4, updated_at="2026-12-09T11:58:00Z")
+    api = github(
+        [
+            pull(1, user={"login": "bot"}),
+            pull(2, draft=True),
+            pull(3, labels=[{"name": "do-not-batch"}]),
+            fresh,
+            pull(5, auto_merge={"merge_method": "rebase"}),
+            pull(6, base={"ref": "b5"}),
+            pull(7),
+        ],
+        **{f"repos/{SLUG}/pulls/5": {"mergeable": None}},
+    )
+    got = verdicts(api)
+    assert got[1].startswith("someone else's")
+    assert got[2].startswith("a draft")
+    assert got[3] == "labeled do-not-batch"
+    assert got[4].startswith("changed in the last 5 minutes")
+    assert got[5].startswith("armed and conflicting")
+    assert got[6].startswith("based on b5")
+    assert got[7] == "eligible"
+    assert verdicts(api, {1})[1] == "eligible"
+
+
+def test_the_message_keeps_every_commit_s_reason_and_drops_the_claim_and_trailers(
+    tmp_path: Path,
+) -> None:
+    repo = scratch(tmp_path)
+    git(repo.root, "switch", "-q", "-c", "work")
+    commit(repo.root, "claim", "chore: claim The bell\n\nMarks the entry.")
+    commit(
+        repo.root,
+        "fix",
+        "fix: ring the bell\n\nIt was silent on mute.\n\nCo-Authored-By: Bot <b@x>",
+    )
+    sha = commit(
+        repo.root, "more", "fix: keep the bell apart\n\nThe review found a shared tone."
+    )
+    original = {
+        "number": 9,
+        "title": "fix: ring the bell",
+        "sha": sha,
+        "coauthors": ["Bo <bo@x>"],
+    }
+    assert pr_batch.message(repo, original) == (
+        "fix: ring the bell (#9)\n\n"
+        "fix: ring the bell:\nIt was silent on mute.\n\n"
+        "fix: keep the bell apart:\nThe review found a shared tone.\n\n"
+        "Co-authored-by: Bo <bo@x>\n"
+    )
+
+
+def test_a_one_commit_original_keeps_its_body_alone(tmp_path: Path) -> None:
+    repo = scratch(tmp_path)
+    git(repo.root, "switch", "-q", "-c", "work")
+    sha = commit(
+        repo.root, "fix", "fix: ring the bell\n\nIt was silent on mute:\n- even loud"
+    )
+    original = {"number": 9, "title": "fix: ring the bell", "sha": sha}
+    assert pr_batch.message(repo, original) == (
+        "fix: ring the bell (#9)\n\nIt was silent on mute:\n- even loud\n"
+    )
+
+
+def test_a_stacked_original_s_message_starts_at_the_one_below(tmp_path: Path) -> None:
+    repo = scratch(tmp_path)
+    git(repo.root, "switch", "-q", "-c", "work")
+    below = commit(repo.root, "low", "fix: the lower one\n\nBelow.")
+    sha = commit(repo.root, "up", "fix: the upper one\n\nAbove.")
+    original = {"number": 10, "title": "fix: the upper one", "sha": sha}
+    assert (
+        pr_batch.message(repo, original, below)
+        == "fix: the upper one (#10)\n\nAbove.\n"
+    )
+
+
+def test_close_leaves_an_original_that_moved_and_cancels_only_the_recorded_head_s_runs() -> (
+    None
+):
+    originals = [
+        {"number": 1, "sha": "sha1", "head": "b1", "armed": True},
+        {"number": 2, "sha": "old2", "head": "b2", "armed": False},
+    ]
+    api = FakeGitHub(
+        {
+            f"repos/{SLUG}/pulls/1": pull(1),
+            f"repos/{SLUG}/pulls/2": pull(2),
+            f"repos/{SLUG}/actions/runs?branch=b1&per_page=20": {
+                "workflow_runs": [
+                    {"id": 7, "status": "queued", "head_sha": "sha1"},
+                    {"id": 8, "status": "completed", "head_sha": "sha1"},
+                    {"id": 9, "status": "in_progress", "head_sha": "other"},
+                ]
+            },
+        }
+    )
+    lines = pr_batch.close(api, SLUG, 50, originals)
+    assert lines[0] == "#1: closed; cancelled 1 run(s)"
+    assert lines[1].startswith("#2: not closed")
+    writes = api.writes()
+    assert [w[:2] for w in writes] == [
+        ("POST", f"repos/{SLUG}/issues/1/comments"),
+        ("PATCH", f"repos/{SLUG}/pulls/1"),
+        ("POST", f"repos/{SLUG}/actions/runs/7/cancel"),
+    ]
+    assert "Auto-merge was on" in writes[0][2]["body"]
+
+
+def test_landed_names_each_commit_and_flags_one_not_on_the_default_branch(
+    tmp_path: Path,
+) -> None:
+    repo = scratch(tmp_path)
+    sha = commit(repo.root, "a", "fix: ring the bell (#11)")
+    git(repo.root, "update-ref", "refs/remotes/origin/main", "HEAD")
+    api = FakeGitHub({})
+    lines, every = pr_batch.landed(api, repo, 50, [{"number": 11}, {"number": 1}])
+    assert lines == [f"#11: landed as {sha[:len(lines[0].split()[-1])]}",
+                     "#1: NOT on origin/main: reopen it, with the reason"]  # fmt: skip
+    assert every is False
+    (write,) = api.writes()
+    assert write[1] == f"repos/{SLUG}/issues/11/comments"
+    assert write[2]["body"].startswith(f"Landed in #50 as {sha[:7]}")

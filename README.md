@@ -8,7 +8,7 @@ Two [Claude Code](https://code.claude.com) plugins for agents working in a repos
   `next-item` command, which answers "what should I work on next?" from what the repo states in writing; the skills that claim an item, build it and land it (`pr` opens the pull request and has a fresh
   agent review it, and `pr-batch` lands several of your own as one); `coordinator`, which makes one session assign the work to
   other agents; `long-loops` and `add-knowledge`; hooks
-  around merging; a hook that refuses a pull request with code and no claim; a hook that puts `next-item` and `park` on the Bash tool's `PATH`; and a hook that offers to share what Claude saves to memory. See [The work plugin](#the-work-plugin).
+  around merging; a hook that refuses a pull request with code and no claim; a hook that puts `next-item`, `park` and `pr-batch` on the Bash tool's `PATH`; and a hook that offers to share what Claude saves to memory. See [The work plugin](#the-work-plugin).
 
 The guards were written for several agents working in one repository at once, each in its own git worktree.
 They suit a single agent too. Note that a plain clone is its own main checkout, so the main-checkout guards
@@ -151,13 +151,13 @@ codes: 0 an answer, 1 an error, 2 unclear, 3 no (the item is someone else's, a b
 branch has code and no claim). Its old
 name, `goal`, was removed in work 2.0.0: call `next-item`.
 
-**Call `next-item` and `park` by name.** They live in `plugins/work/scripts/`, not a top-level `bin/`, because
+**Call `next-item`, `park` and `pr-batch` by name.** They live in `plugins/work/scripts/`, not a top-level `bin/`, because
 claude.ai and Cowork refuse to install a plugin with one ([Check what each app loads](https://claude.com/docs/plugins/build.md)).
 A SessionStart hook (`scripts-on-path.py`, since work 3.1.0) puts that folder on the Bash tool's `PATH` by appending
 an `export PATH=...` line to `$CLAUDE_ENV_FILE`, which Claude Code runs before each later Bash command
 ([Persist environment variables](https://code.claude.com/docs/en/hooks#persist-environment-variables)). It adds the line once, so a resume or a compaction adds no second entry, and it does
-nothing when the variable is unset. The folder goes first, so these two names win over any other `next-item` or
-`park` on `PATH`. Bash commands only: because the line reads `$PATH`, Claude Code then passes PowerShell commands none
+nothing when the variable is unset. The folder goes first, so these names win over any other `next-item`, `park` or
+`pr-batch` on `PATH`. Bash commands only: because the line reads `$PATH`, Claude Code then passes PowerShell commands none
 of the variables any hook persisted in that session, not only this one. The plugin's skills run them as `"${CLAUDE_PLUGIN_ROOT}/scripts/next-item"`,
 which works with or without the hook. Outside Claude Code, run `plugins/work/scripts/next-item`.
 
@@ -323,7 +323,7 @@ id (`one-concern`, `docs-follow-code`, `risky-change`, `new-dependency`, `threat
 On a Bash call the work plugin's Bash hooks (`allow-merge.py`, `review-check.py`, `claim-check.py`) run in one process,
 `bash-hooks.py`, which merges their answers: the strictest permission decision with its reason, and every warning.
 
-- **`next-item` and `park` run by name** (`scripts-on-path.py`). At every session start, resume, `/clear` and
+- **`next-item`, `park` and `pr-batch` run by name** (`scripts-on-path.py`). At every session start, resume, `/clear` and
   compaction it puts the plugin's `scripts/` on the Bash tool's `PATH`, as [The work plugin](#the-work-plugin) describes.
 - **Agents may merge pull requests in auto mode** (`allow-merge.py`). Claude Code's auto mode refuses
   `gh pr merge` even after the person said yes, so in auto mode this hook allows a Bash call that is only

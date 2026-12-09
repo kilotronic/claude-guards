@@ -106,7 +106,7 @@ def test_only_the_commands_become_bare_names() -> None:
         if p.is_file()
         and p.stat().st_mode & (stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
     )
-    assert runnable == ["next-item", "park", "park.py"]
+    assert runnable == ["next-item", "park", "park.py", "pr-batch"]
 
 
 def _copy_plugin(dest: Path) -> Path:

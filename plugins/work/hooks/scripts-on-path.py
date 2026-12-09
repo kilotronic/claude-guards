@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
 
-"""Put the plugin's scripts/ on the Bash tool's PATH, so bare `next-item` and `park` run.
+"""Put the plugin's scripts/ on the Bash tool's PATH, so bare `next-item`, `park` and `pr-batch` run.
 
 A SessionStart hook: Claude Code runs the lines appended to `$CLAUDE_ENV_FILE` before each later Bash command
 (https://code.claude.com/docs/en/hooks#persist-environment-variables). The line is added once, so a resume or
