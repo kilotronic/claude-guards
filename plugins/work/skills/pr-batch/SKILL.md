@@ -7,13 +7,16 @@ description:
   merge method, then noting on each original where it landed. Batches only pull requests you opened unless
   your person names another. One repair attempt on failure, then it reopens the originals and says so. Use
   for "batch the PR backlog", "clear the PRs", "combine these pull requests".
-allowed-tools: Bash(git *), Bash(gh pr *), Bash(gh run *), Bash(gh repo view*), Bash(gh api *), Bash(gh issue *), Bash(*/scripts/next-item" *), Agent, Skill(code-review)
+allowed-tools: Bash(git *), Bash(gh pr *), Bash(gh run *), Bash(gh repo view*), Bash(gh api *), Bash(gh issue *), Bash(*/scripts/next-item" *), Bash(*/scripts/pr-batch" *), Agent, Skill(code-review)
 ---
 
 # Batch pull requests into one
 
-`next-item` is this plugin's command: run it as `"${CLAUDE_PLUGIN_ROOT}/scripts/next-item"`, which works
-whether or not the plugin's SessionStart hook put it on `PATH`.
+`next-item` and `pr-batch` are this plugin's commands: run them as `"${CLAUDE_PLUGIN_ROOT}/scripts/next-item"` and
+`"${CLAUDE_PLUGIN_ROOT}/scripts/pr-batch"`, which work whether or not the plugin's SessionStart hook put them on
+`PATH`. `pr-batch` does this skill's GitHub and git chores through GitHub's REST API, so they work where GraphQL
+(which `gh pr` uses) is refused, as in Claude Code's cloud sessions; there, do the steps below that still say
+`gh pr` with `gh api` REST routes. `pr-batch --help` lists its chores.
 
 Each pull request runs the repo's checks, again on every push, and often a deploy when it merges. Ten pull
 requests landing one by one means at least ten check runs; one combined pull request means one. Batch when the
@@ -88,31 +91,30 @@ progress: see "not being changed" in step 1.
 Read only; change nothing on GitHub in this step.
 
 ```bash
-gh pr list --state open --author @me --limit 100 \
-  --json number,title,author,baseRefName,headRefName,headRefOid,isDraft,createdAt,autoMergeRequest,labels,isCrossRepository,mergeable,closingIssuesReferences \
-  --jq 'sort_by(.createdAt)'
-gh pr checks <n> --required   # per candidate: which required checks passed, failed or are pending
+pr-batch candidates [<n> ...]   # each pull request your person named, by number
 ```
 
-Add each pull request your person named by number (`gh pr view <n> --json ...` with the same fields). Eligible:
+It prints every open pull request, oldest first (someone else's marked as such), with a verdict: `eligible`, `green: merge it alone`, or
+why it is left out. It warns when the default branch requires no checks: then nothing reads as failed or
+green, so look at each one's checks yourself. It checks the rules below marked (✓); you check the rest. Eligible:
 
-- yours, or named by your person (above);
-- not a draft (a draft says its work isn't done), not from a fork, no `do-not-batch` label;
-- its base is `main`, or it is **stacked**: its base is the head branch of another eligible pull request, which
+- (✓) yours, or named by your person (above);
+- (✓) not a draft (a draft says its work isn't done), not from a fork, no `do-not-batch` label;
+- (✓, except stacks) its base is `main`, or it is **stacked**: its base is the head branch of another eligible pull request, which
   is itself on `main` or stacked the same way. Any other base: leave it out;
-- **not being changed.** Its head commit is older than 5 minutes
-  (`gh api repos/{owner}/{repo}/commits/<sha> --jq .commit.committer.date`), the pull request wasn't updated in
-  the last 5 minutes either (`updatedAt`: a push of an older commit), and no recent comment says someone is
+- (✓, except comments) **not being changed.** Its head commit is older than 5 minutes, the pull request wasn't
+  updated in the last 5 minutes either (a push of an older commit), and no recent comment says someone is
   working on it. Another session rebasing, fixing or landing it would fight you. Name each one skipped this
   way;
 - **finished.** In a todo-file repo, an original that claims an entry deletes it in its last commit
   (finish-work). One whose branch still has its marked entry isn't done: leave it out;
-- if auto-merge is armed, **no conflict with `main`** (`mergeable` is `MERGEABLE`; `UNKNOWN` means GitHub hasn't
-  worked it out yet: `gh pr view <n> --json mergeable` once more, and still unknown counts as a conflict). An armed pull request that conflicts stays with its owner:
+- (✓) if auto-merge is armed, **no conflict with `main`** (still unknown to GitHub counts as a conflict: run
+  `candidates` once more a minute later). An armed pull request that conflicts stays with its owner:
   tell the owning session, or comment on the pull request. Never resolve an armed pull request's conflicts with
   `main` yourself;
-- no **required** check failed on its head (a red pull request poisons the batch; leave it to its owner).
-  Queued, pending or cancelled checks are fine;
+- (✓) no **required** check failed on its head (a red pull request poisons the batch; leave it to its owner).
+  Queued, pending or cancelled checks are fine, and so is a failure while another run on the same commit still
+  goes on (a re-run);
 - nothing the repo's CLAUDE.md says must land on its own (for example changes to permissions a person applies
   by hand).
 
@@ -122,9 +124,13 @@ can land now, and batching only delays it.
 Take a stack in its order, all of it or a bottom part; never one without those below it. Fewer than 2 eligible:
 stop and say so.
 
-Record for each chosen pull request its number, title, author login, base branch, head branch, head SHA, the
-authors (name and email) of its commits, whether auto-merge was armed, and the issues it closes, in a scratchpad
-file. Putting back and closing both depend on it.
+Record the chosen pull requests in a scratchpad file; putting back, closing and the commit messages all read it:
+
+```bash
+pr-batch record <file> <n> ...   # title, head branch and SHA, base, authors, armed or not, issues it closes
+```
+
+It also fetches each head as `refs/remotes/pr-batch/<n>`, so the replay below finds it.
 
 ## 2. Build the combined branch
 
@@ -166,14 +172,17 @@ git commit --no-verify --author="<original author>" -F <message file>
 git checkout -B <batch branch>   # move the batch branch onto the new commit
 ```
 
-Keep the original author on `--author`, so the history and any author check stay true. The message file (next to
-step 1's record) holds:
+Keep the original author on `--author` (the record's `author`), so the history and any author check stay true.
+Write the message file before the replay:
 
-- the pull request's title with `(#<n>)`, as the subject;
-- **every reason the original's own commits gave**: the body of each commit the replay applied
-  (`git log --reverse --format='%s%n%n%b' <the replay's base>..<head sha>`), each under its subject when there are
-  several, leaving out the original's own `chore: claim` commit and every `Co-authored-by:` or session trailer;
-- `Co-authored-by:` for each other author step 1 recorded, not the one on `--author`.
+```bash
+pr-batch message <file> <n> > <message file>   # a stacked one: --base <head of the one below>
+```
+
+It holds the pull request's title with `(#<n>)` as the subject; then **every reason the original's own commits
+gave**, the body of each under its subject when there are several, leaving out its own `chore: claim` commit and
+its co-author, session and sign-off trailers; then `Co-authored-by:` for each other author. Add this session's own trailers if the repo wants
+them.
 
 With a rebase merge this is the text that lands on `main`. The description is not enough: a fix-round commit often
 carries a reason nothing else gives.
@@ -241,13 +250,14 @@ combined pull request.
 
 **Close the originals right away**, before the review: while an original and the batch are both open, each item
 has two claims, and `next-item` names the lower number as the holder. For each original still open with its
-recorded head SHA (one that merged or moved meanwhile: rebuild without it):
+recorded head SHA (it names one that merged or moved meanwhile: rebuild without it):
 
 ```bash
-gh pr close <n> --comment "Closed: batched into #<combined>, so its own checks stop. Reopened if the batch has to give it back. Auto-merge was <on|off>."
-gh run list --branch <head> --json databaseId,status --jq '.[]|select(.status!="completed")|.databaseId'
-gh run cancel <id>   # each id the line above printed
+pr-batch close <combined> <file>   # comments, closes, and cancels the runs still going on its recorded head
 ```
+
+Run it from the batch branch: it closes only the originals that branch has a commit for, so one dropped in step 2
+stays open, and it says which close GitHub refused.
 
 Close them, don't park them as drafts: a draft keeps its checks running and keeps showing as work to do.
 Closing also turns auto-merge off, so the comment notes whether it was on. Never delete their branches or change
@@ -310,9 +320,12 @@ Confirm it: `gh pr view <combined> --json state,mergeCommit` must show `MERGED` 
 each original's own commit (the merge rewrites SHAs; look for its `(#<n>)` subject):
 
 ```bash
-git log origin/main --oneline --grep "(#<n>)"
-gh pr comment <n> --body "Landed in #<combined> as <sha>."
+pr-batch landed <combined> <file>   # comments "Landed in #<combined> as <sha>." on each; exits 1 if one is missing
 ```
+
+It looks only at commits made since `record` ran. With `--squash` it finds each `(#<n>)` in the one commit's
+message, which GitHub's default squash message fills with the batch's commit subjects: keep that default when
+the merge asks for a message.
 
 Reopen (and comment on) any original whose work is not on `main`; one its owner took back is theirs. A pull request dropped from
 the batch after it was closed is reopened as soon as it is dropped, with the reason. Re-point each open pull
