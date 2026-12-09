@@ -291,11 +291,14 @@ def test_close_closes_only_originals_in_the_batch_branch_at_their_recorded_head(
     assert lines[3].startswith("#4: NOT closed: GitHub refused")
     writes = api.writes()
     assert [w[:2] for w in writes][:3] == [
-        ("POST", f"repos/{SLUG}/issues/1/comments"),
         ("PATCH", f"repos/{SLUG}/pulls/1"),
+        ("POST", f"repos/{SLUG}/issues/1/comments"),
         ("POST", f"repos/{SLUG}/actions/runs/7/cancel"),
     ]
-    assert "Auto-merge was on" in writes[0][2]["body"]
+    assert "Auto-merge was on" in writes[1][2]["body"]
+    assert not [w for w in writes if w[1].endswith("/4/comments")], (
+        "a refused close gets no note"
+    )
     assert not [w for w in writes if "/3" in w[1]]
 
 
@@ -360,3 +363,4 @@ def test_the_issues_an_original_closes_come_from_its_closing_keywords() -> None:
     body = "Fixes #12 and closes #3.\nResolved: #4\nSee #5. Also fix: #6, closes example/other#7"
     assert pr_batch.closing_issues(body) == [3, 4, 6, 12]
     assert pr_batch.closing_issues(None) == []
+    assert pr_batch.closing_issues("Resolved\n#10 remains open") == []

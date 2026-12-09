@@ -33,7 +33,7 @@ TRAILERS = ("co-authored-by:", "claude-session:", "signed-off-by:")
 FAILED = {"failure", "timed_out", "action_required", "startup_failure"}
 PASSED = {"success", "skipped", "neutral"}
 CLOSING = re.compile(
-    r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+#(\d+)\b", re.IGNORECASE
+    r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?[ \t]+#(\d+)\b", re.IGNORECASE
 )
 MIN_AGE = 300  # seconds since the head commit and the last update: younger means someone may be pushing
 
@@ -160,11 +160,17 @@ def verdict(
 
 
 def candidates(
-    api: Api, slug: str, base: str, named: set[int], now: float
+    api: Api,
+    slug: str,
+    base: str,
+    named: set[int],
+    now: float,
+    required: list[str] | None = None,
 ) -> list[tuple[int, str, str]]:
     me = (api("user") or {}).get("login", "")
     pulls = api(f"repos/{slug}/pulls?state=open&per_page=100") or []
-    required = required_checks(api, slug, base)
+    if required is None:
+        required = required_checks(api, slug, base)
     seen = {p["number"] for p in pulls}
     for n in sorted(named - seen):
         one = api(f"repos/{slug}/pulls/{n}")
@@ -286,6 +292,9 @@ def close(api: Api, repo: Repo, combined: int, originals: list[dict]) -> list[st
             )
             continue
         armed = "on" if o["armed"] else "off"
+        if api(f"repos/{slug}/pulls/{n}", "PATCH", {"state": "closed"}) is None:
+            out.append(f"#{n}: NOT closed: GitHub refused; close it by hand")
+            continue
         noted = api(
             f"repos/{slug}/issues/{n}/comments",
             "POST",
@@ -294,9 +303,6 @@ def close(api: Api, repo: Repo, combined: int, originals: list[dict]) -> list[st
                 f" to give it back. Auto-merge was {armed}.{FOOTER}"
             },
         )
-        if api(f"repos/{slug}/pulls/{n}", "PATCH", {"state": "closed"}) is None:
-            out.append(f"#{n}: NOT closed: GitHub refused; close it by hand")
-            continue
         found = api(
             f"repos/{slug}/actions/runs?"
             + urllib.parse.urlencode({"branch": o["head"], "per_page": "20"})
@@ -344,9 +350,7 @@ def main(argv: list[str] | None = None, api: Api | None = None) -> int:
         prog="pr-batch", description=__doc__.split("\n\n")[0]
     )
     sub = parser.add_subparsers(dest="command", required=True)
-    c = sub.add_parser(
-        "candidates", help="every open pull request of yours, with its verdict"
-    )
+    c = sub.add_parser("candidates", help="every open pull request, with its verdict")
     c.add_argument(
         "named", nargs="*", type=int, help="others' pull requests your person named"
     )
@@ -370,14 +374,15 @@ def main(argv: list[str] | None = None, api: Api | None = None) -> int:
             raise RuntimeError("origin names no GitHub repository")
         api = api or real_api(repo.root)
         if args.command == "candidates":
-            if not required_checks(api, repo.slug, repo.base):
+            required = required_checks(api, repo.slug, repo.base)
+            if not required:
                 print(
-                    f"pr-batch: {repo.base} requires no checks, so no pull request reads as failed or green",
+                    f"pr-batch: {repo.base} requires no checks (or GitHub refused to say), so no pull request reads as failed or green",
                     file=sys.stderr,
                 )
             now = time.time()
             for n, why, title in candidates(
-                api, repo.slug, repo.base, set(args.named), now
+                api, repo.slug, repo.base, set(args.named), now, required
             ):
                 print(f"#{n}\t{why}\t{title}")
             return 0
