@@ -162,15 +162,25 @@ The batch branch stays where it was while the rebase is detached. Then, as a sep
 
 ```bash
 git reset --soft <batch branch>
-git commit --no-verify --author="<original author>" -m "<pull request title> (#<n>)" \
-  -m "<one-paragraph summary from its body>" -m "Co-authored-by: <each other author of its commits>"
+git commit --no-verify --author="<original author>" -F <message file>
 git checkout -B <batch branch>   # move the batch branch onto the new commit
 ```
 
-Keep the original author, so the history and any author check stay true. The rebase leaves out an original's
-merge commits (of `main` into it, say). **A stacked pull request** is applied as **only its own change**: give
-the head of the pull request below it in place of the merge base. Replaying its whole branch brings in the one
-below a second time, and every line it changes there turns into a false conflict:
+Keep the original author on `--author`, so the history and any author check stay true. The message file (next to
+step 1's record) holds:
+
+- the pull request's title with `(#<n>)`, as the subject;
+- **every reason the original's own commits gave**: the body of each commit the replay applied
+  (`git log --reverse --format='%s%n%n%b' <the replay's base>..<head sha>`), each under its subject when there are
+  several, leaving out the original's own `chore: claim` commit and every `Co-authored-by:` or session trailer;
+- `Co-authored-by:` for each other author step 1 recorded, not the one on `--author`.
+
+With a rebase merge this is the text that lands on `main`. The description is not enough: a fix-round commit often
+carries a reason nothing else gives.
+
+The rebase leaves out an original's merge commits (of `main` into it, say). **A stacked pull request** is applied
+as **only its own change**: give the head of the pull request below it in place of the merge base. Replaying its
+whole branch brings in the one below a second time, and every line it changes there turns into a false conflict:
 
 ```bash
 git merge-base --is-ancestor <head of the one below> <head sha>   # the stack holds together
