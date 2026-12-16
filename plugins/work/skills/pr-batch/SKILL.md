@@ -2,11 +2,12 @@
 name: pr-batch
 description:
   Clear a pull request backlog by putting several of your own open pull requests (default 10) into one new
-  pull request, one commit per original, resolving conflicts, closing the originals once they are batched,
-  having a fresh reviewer agent review the combined pull request, landing it with auto-merge in the repo's
-  merge method, then noting on each original where it landed. Batches only pull requests you opened unless
-  your person names another. One repair attempt on failure, then it reopens the originals and says so. Use
-  for "batch the PR backlog", "clear the PRs", "combine these pull requests".
+  pull request, one commit per original, resolving conflicts, closing the originals once they are batched (a
+  dependency bot's is left open), having a fresh reviewer agent review the combined pull request, landing it
+  with auto-merge in the repo's merge method, then noting on each original where it landed. Batches only pull requests you opened, and
+  Dependabot's and Renovate's patch and minor updates, unless your person names another. One repair attempt
+  on failure, then it reopens the originals and says so. Use for "batch the PR backlog", "clear the PRs",
+  "combine these pull requests".
 allowed-tools: Bash(git *), Bash(gh pr *), Bash(gh run *), Bash(gh repo view*), Bash(gh api *), Bash(gh issue *), Bash(*/scripts/next-item" *), Bash(*/scripts/pr-batch" *), Agent, Skill(code-review)
 ---
 
@@ -35,6 +36,26 @@ its quick checks, and who may merge.
 in this run's arguments or in what they asked. Without that, never close, merge or batch it, even when it is
 green and in the way. Say which pull requests you left out for this reason.
 
+**Dependency updates.** Pull requests by Dependabot or Renovate (`dependabot[bot]` and `renovate[bot]`, which `gh`
+spells `app/dependabot` and `app/renovate`) are batched without being named, when they are patch or minor updates
+and pass every other rule in step 1. `pr-batch candidates` reads the size from the title, labels and body as each
+bot writes them, and leaves out:
+
+- **a major version update** (for a `0.x` version, a new minor counts as major), or a group with any major member:
+  it is merged alone, after someone reads its release notes;
+- **an update whose versions it can't read** (a Dependabot title naming commit SHAs, a `0.x` version with no old
+  one to compare, a Renovate `replacement`, an unusual title): leave it alone;
+- **one armed**, even when named: it lands on its own, and `close` leaves a bot's open, so it would still land
+  alone; disarm it first to batch it;
+- **one an open batch lands** (`in open batch #<n>`, from the batch's `Lands #a, #b ...` line): a bot's pull
+  request stays open while its batch is, so this keeps a second batch from taking it again. Once that batch
+  has merged, the bot may take hours to close it, and it reads eligible meanwhile: leave out any whose `(#<n>)`
+  is already on `main` (`git log origin/main -F --grep='(#<n>)'`).
+
+Renovate's digest, pin and lock file maintenance updates count as minor. Your person may still name a major or
+unreadable one by number. A bot's pull request is never closed when batched: step 3 says
+why.
+
 Every session of one person is the same `@me`, so a pull request of yours may be another session's work in
 progress: see "not being changed" in step 1.
 
@@ -50,7 +71,8 @@ when your person names them, by number.
 
 - `N` (default **10**, at most **15**): take the N oldest eligible pull requests. (`next-item` looks back 20
   commits on a branch for a claim mark, so a larger batch would lose the claims its first commit carries.) A list of numbers takes exactly those, still
-  checked for eligibility; a number in the list whose author is someone else counts as named. Say which were
+  checked for eligibility; a number in the list whose author is someone else counts as named, and so does a
+  dependency bot's major or unreadable update. Say which were
   refused and why.
 - `--dry-run`: build and check the combined branch on this machine. Push nothing, change nothing on GitHub, and
   report what a real run would do.
@@ -104,7 +126,7 @@ It prints every open pull request, oldest first (someone else's marked as such),
 why it is left out. It warns when the default branch requires no checks: then nothing reads as failed or
 green, so look at each one's checks yourself. It checks the rules below marked (✓); you check the rest. Eligible:
 
-- (✓) yours, or named by your person (above);
+- (✓) yours, a dependency bot's patch or minor update, or named by your person (above);
 - (✓) not a draft (a draft says its work isn't done), not from a fork, no `do-not-batch` label;
 - (✓, except stacks) its base is `main`, or it is **stacked**: its base is the head branch of another eligible pull request, which
   is itself on `main` or stacked the same way. Any other base: leave it out;
@@ -221,6 +243,10 @@ picking a side:
 - Two that each add something (a route, a field, a function, a test, a list entry): keep both.
 - Documents: merge both updates into one consistent text; renumber nothing a reader may cite.
 - A generated file (a lockfile, generated docs) is regenerated with its command, never merged by hand.
+- **Dependency updates** that touch the same lockfile: apply each one's manifest change (`package.json`,
+  `pyproject.toml`, a workflow's pinned action, ...), then regenerate the lockfile once, with the repo's own
+  command (`npm install`, `uv lock`, ...), in the commit that conflicts. Don't take either bot's lockfile as it is:
+  each was made without the other's change.
 - The repo's CLAUDE.md may give more rules; they win.
 
 The rebase stops on each replayed commit that conflicts: resolve it, `git add` the files and
@@ -272,7 +298,15 @@ pr-batch close <combined> <file>   # comments, closes, and cancels the runs stil
 Run it from the batch branch: it closes only the originals that branch has a commit for, so one dropped in step 2
 stays open, and it says which close GitHub refused.
 
-Close them, don't park them as drafts: a draft keeps its checks running and keeps showing as work to do.
+**A dependency bot's pull request is left open**: closing one tells Dependabot or Renovate to skip that version
+(or that major), and it would not offer it again. `pr-batch close` comments on it and cancels its runs instead; the
+bot closes it itself once the batch lands on `main` and the update is already there. A bot's head that moved
+before `close` is dropped like any other's (Renovate may have moved it to a newer version): rebuild without it.
+Once it is batched, a bot may rebase its own branch (its head moves): that is not its owner taking it back, and
+it stays in the batch. If it is armed meanwhile (an auto-merge workflow, say) and lands first, the rebase in step
+3 finds its commit empty: drop it, as step 2 says.
+
+Close the others, don't park them as drafts: a draft keeps its checks running and keeps showing as work to do.
 Closing also turns auto-merge off, so the comment notes whether it was on. Never delete their branches or change
 their bases (stacked pull requests above would close, and a reopened one must be as it was). Do all of this
 before arming: an armed original that merges first makes the batch out of date.
@@ -304,7 +338,8 @@ request landed first) or conflicts, disarm (`gh pr merge <combined> --disable-au
 rerun the quick checks, `git push --force-with-lease`, re-arm as above and wait once more; conflicts resolved by
 hand go back through the review. At each look, read each original
 (`gh pr view <n> --json state,headRefOid,autoMergeRequest`): reopened, re-armed, or a head that moved from the
-recorded one means its owner took it back. Say so on the combined pull request, and leave that original out of step 5.
+recorded one means its owner took it back (a dependency bot's original reads open and may move: neither counts;
+see above). Say so on the combined pull request, and leave that original out of step 5.
 
 ## 4. On failure: one repair, then give up
 
@@ -322,7 +357,8 @@ commit, and wait again. A fix that changes behavior goes back through the review
 1. Disarm and release the claim (step 0), saying in the closing comment what failed and both diagnoses.
 2. For each original: `gh pr reopen <n>` (a reopened pull request runs its checks again by itself); re-arm it
    (`gh pr merge <n> --auto --<method>`) only if it was armed before; comment "Batch #<combined> failed; back in
-   the queue on its own."
+   the queue on its own." A dependency bot's was never closed: re-run the runs `close` cancelled on it
+   (`gh run rerun <id>`), and comment the same.
 3. Tell your person in plain words: which pull requests, what failed, what you tried, and that the originals are
    back as they were.
 
@@ -340,6 +376,9 @@ It looks only at commits made since `record` ran. With `--squash` it finds each 
 message, which GitHub's default squash message fills with the batch's commit subjects: keep that default when
 the merge asks for a message. Where the repo squashes with the pull request's title and description instead, it
 finds the squash by the batch's own `(#<combined>)` and each original among the batch's commits.
+
+A dependency bot's original was left open: the bot closes it once it sees the update on `main`, often only at its
+next scheduled run, so one still open some hours later is fine to leave. Never delete its branch; the bot does.
 
 Reopen (and comment on) any original whose work is not on `main`; one its owner took back is theirs. A pull request dropped from
 the batch after it was closed is reopened as soon as it is dropped, with the reason. Re-point each open pull

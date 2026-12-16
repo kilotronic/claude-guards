@@ -6,7 +6,7 @@ Two [Claude Code](https://code.claude.com) plugins for agents working in a repos
   why and what to do instead, so the agent can fix its own command and carry on.
 - **work**: working rules for agents, loaded at session start ([`RULES.md`](plugins/work/RULES.md)); the
   `next-item` command, which answers "what should I work on next?" from what the repo states in writing; the skills that claim an item, build it and land it (`pr` opens the pull request and has a fresh
-  agent review it, and `pr-batch` lands several of your own as one); `coordinator`, which makes one session assign the work to
+  agent review it, and `pr-batch` lands several of your own, and Dependabot's and Renovate's patch and minor updates, as one); `coordinator`, which makes one session assign the work to
   other agents; `long-loops` and `add-knowledge`; hooks
   around merging; a hook that refuses a pull request with code and no claim; a hook that puts `next-item`, `park` and `pr-batch` on the Bash tool's `PATH`; and a hook that offers to share what Claude saves to memory. See [The work plugin](#the-work-plugin).
 
@@ -261,8 +261,8 @@ repo's own checks of its entries read it as before:
   exit 3 naming the winner, and closes itself with a comment pointing at it. `next-item` names both pull requests
   while both are open, and tells the later one to stop.
 - **A batch carries the claims it lands.** The `pr-batch` skill's combined pull request first commits the marks of
-  the pull requests it batches, then their work, and closes them once it is open: from then on it holds their
-  items. Until they close, `next-item` names both, the lower number (the original) as the holder.
+  the pull requests it batches, then their work, and closes them once it is open (a dependency bot's is left
+  open, since closing it tells the bot to skip that version): from then on it holds their items. Until they close, `next-item` names both, the lower number (the original) as the holder.
 - **Releasing:** to drop the work, close its pull request (a mark on the default branch needs a merged
   `next-item release`, below). To go on under another item, run
   `next-item release '<title>'`, which commits the mark away on the branch, then `next-item claim` on the other one.
@@ -311,7 +311,7 @@ by hand.
 | `branch-prune`  | Deletes branches and worktrees whose work is merged, by the same test as `next-item merged`. Dry run by default                                  |
 | `long-loops`    | Keeps a long-running loop's finished work through a crash: whole records, saved per item, resumed by id                                          |
 | `pr`            | Opens a pull request, has a fresh reviewer agent review it against a five-item checklist, arms auto-merge, confirms it landed                    |
-| `pr-batch`      | Lands several of your own open pull requests as one, a commit each: closes the originals, reviews and arms the batch, says where each landed     |
+| `pr-batch`      | Lands several of your open pull requests, and bots' patch and minor updates, as one, a commit each; reviews and arms it, says where each landed  |
 | `coordinator`   | Makes one session the dispatcher: assigns items in order to sessions, subagents and cloud tasks, paces by the PR and CI queues, relays questions |
 | `add-knowledge` | Moves a memory Claude saved into the file every session reads (a repo's CLAUDE.md or the team's rules) by pull request, or marks it personal     |
 
