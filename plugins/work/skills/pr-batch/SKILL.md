@@ -193,6 +193,11 @@ them.
 With a rebase merge this is the text that lands on `main`. The description is not enough: a fix-round commit often
 carries a reason nothing else gives.
 
+**Subjects follow the repo's commit-title rule.** An original's title may break it (the `pr` skill's rule, say,
+predates it), and the batch's commit-subject check reads every batched commit. Where the repo requires
+`<type>: <summary>` (a commit-message hook, or CI's commit-subject check), rewrite such a subject into that form in
+the message file before committing, keeping `(#<n>)` at its end: `pr-batch close` and `landed` look for it there.
+
 The rebase leaves out an original's merge commits (of `main` into it, say). **A stacked pull request** is applied
 as **only its own change**: give the head of the pull request below it in place of the merge base. Replaying its
 whole branch brings in the one below a second time, and every line it changes there turns into a false conflict:
@@ -234,7 +239,9 @@ ones and why, each conflict and how it was resolved, and the check results. Remo
 `git branch -D` the branch.
 
 **Claim the batch:** look once more for another session's open `batch/` pull request (step 0); none, so push the branch and open
-the combined pull request, ready and not armed, with its real title and description, in plain words. When none
+the combined pull request, ready and not armed, with its real title and description, in plain words. Its title
+follows the repo's commit-title rule too (`chore: batch <what it lands>`), since a squash merge makes it the subject
+on `main`. When none
 of the batched pull requests carries a claim mark (each has the line `No backlog item: the owner asked for this directly.` in its description), end the
 batch's description with that line too, or this plugin's `claim-before-pr` hook refuses `gh pr create`:
 
