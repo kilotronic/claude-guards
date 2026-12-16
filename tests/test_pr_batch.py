@@ -137,6 +137,17 @@ def test_signed_in_as_a_github_app_its_own_pull_requests_are_yours() -> None:
     assert got[3].startswith("someone else's")
 
 
+def test_when_github_names_no_one_candidates_stops_instead_of_finding_nothing() -> None:
+    """Unknown, every pull request would read as someone else's: an empty answer that looks like a real one."""
+    api = github([pull(1)], user=None)
+    try:
+        verdicts(api)
+    except RuntimeError as e:
+        assert "who is signed in" in str(e)
+    else:
+        raise AssertionError("expected a RuntimeError")
+
+
 def test_a_required_check_that_failed_inside_a_cancelled_run_counts_as_pending() -> (
     None
 ):
