@@ -339,13 +339,38 @@ def landed(
     """Comments on each original where it landed; False when one is not on the default branch."""
     run(["git", "fetch", "-q", "origin"], repo.root, check=False)
     out, every = [], True
-    for o in originals:
-        n = o["number"]
-        since = f"{o['main_at']}..{repo.ref}" if o.get("main_at") else repo.ref
-        sha = run(
+    batched: set[int] | None = (
+        None  # originals the batch has a commit for, read only when needed
+    )
+
+    def find(since: str, n: int) -> str:
+        return run(
             ["git", "log", since, "-F", f"--grep=(#{n})", "--format=%h", "-n1"],
             repo.root,
         ).stdout.strip()
+
+    for o in originals:
+        n = o["number"]
+        since = f"{o['main_at']}..{repo.ref}" if o.get("main_at") else repo.ref
+        sha = find(since, n)
+        if not sha:
+            # A squash whose message is the batch's description names no original; the batch's own commits do.
+            if batched is None:
+                commits = (
+                    api(f"repos/{repo.slug}/pulls/{combined}/commits?per_page=100")
+                    or []
+                )
+                batched = {
+                    int(m.group(1))
+                    for c in commits
+                    if (
+                        m := re.search(
+                            r"\(#(\d+)\)$", c["commit"]["message"].split("\n")[0]
+                        )
+                    )
+                }
+            if n in batched:
+                sha = find(since, combined)
         if not sha:
             every = False
             out.append(f"#{n}: NOT on {repo.ref}: reopen it, with the reason")
