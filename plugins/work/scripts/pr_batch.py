@@ -370,7 +370,22 @@ def landed(
                     )
                 }
             if n in batched:
-                sha = find(since, combined)
+                # The squash's own subject ends with the batch's number; a later commit may only cite it.
+                subjects = run(
+                    [
+                        "git",
+                        "log",
+                        since,
+                        "-F",
+                        f"--grep=(#{combined})",
+                        "--format=%h %s",
+                    ],
+                    repo.root,
+                ).stdout.splitlines()
+                sha = next(
+                    (ln.split()[0] for ln in subjects if ln.endswith(f"(#{combined})")),
+                    "",
+                )
         if not sha:
             every = False
             out.append(f"#{n}: NOT on {repo.ref}: reopen it, with the reason")

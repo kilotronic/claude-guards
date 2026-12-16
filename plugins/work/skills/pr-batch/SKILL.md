@@ -338,7 +338,8 @@ pr-batch landed <combined> <file>   # comments "Landed in #<combined> as <sha>."
 
 It looks only at commits made since `record` ran. With `--squash` it finds each `(#<n>)` in the one commit's
 message, which GitHub's default squash message fills with the batch's commit subjects: keep that default when
-the merge asks for a message.
+the merge asks for a message. Where the repo squashes with the pull request's title and description instead, it
+finds the squash by the batch's own `(#<combined>)` and each original among the batch's commits.
 
 Reopen (and comment on) any original whose work is not on `main`; one its owner took back is theirs. A pull request dropped from
 the batch after it was closed is reopened as soon as it is dropped, with the reason. Re-point each open pull

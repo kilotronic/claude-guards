@@ -356,6 +356,9 @@ def test_landed_finds_an_original_in_a_squash_whose_message_is_the_batch_s_descr
     repo = scratch(tmp_path)
     main_at = git(repo.root, "rev-parse", "HEAD")
     sha = commit(repo.root, "a", "chore: batch two things (#50)\n\nLands #11 and #12.")
+    commit(
+        repo.root, "b", "fix: follow up on the batch (#50) (#51)"
+    )  # cites the batch, isn't it
     git(repo.root, "update-ref", "refs/remotes/origin/main", "HEAD")
     api = FakeGitHub(
         {f"repos/{SLUG}/pulls/50/commits?per_page=100": [
