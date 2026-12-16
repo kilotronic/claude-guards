@@ -136,10 +136,13 @@ green, so look at each one's checks yourself. It checks the rules below marked (
   way;
 - **finished.** In a todo-file repo, an original that claims an entry deletes it in its last commit
   (finish-work). One whose branch still has its marked entry isn't done: leave it out;
-- (✓) if auto-merge is armed, **no conflict with `main`** (still unknown to GitHub counts as a conflict: run
-  `candidates` once more a minute later). An armed pull request that conflicts stays with its owner:
-  tell the owning session, or comment on the pull request. Never resolve an armed pull request's conflicts with
-  `main` yourself;
+- (✓) **its conflicts with `main` are the batch's to resolve.** `candidates` test-merges each head onto the
+  freshly fetched `main` itself (GitHub's own flag reads as conflicting for minutes after `main` moves) and
+  names each conflicting file with its hunks. A **small** conflict (up to 3 files and 6 hunks, all of them
+  content) is eligible, armed or not: you resolve it while building the batch (step 2). A **large** one on an
+  armed pull request stays with its owner while someone may be on it, and is eligible once no one has touched
+  it for an hour: tell the owning session, or comment on the pull request, either way. When the head can't be
+  fetched, GitHub's flag decides as before, and an armed one it calls conflicting stays its owner's;
 - (✓) no **required** check failed on its head (a red pull request poisons the batch; leave it to its owner).
   Queued, pending or cancelled checks are fine, and so is a failure while another run on the same commit still
   goes on (a re-run);
@@ -147,7 +150,10 @@ green, so look at each one's checks yourself. It checks the rules below marked (
   by hand).
 
 Leave to merge alone a pull request whose required checks are **all green** with no conflict with `main`: it
-can land now, and batching only delays it.
+can land now, and batching only delays it. One that conflicts reads as eligible however green it is.
+
+After the verdicts, `candidates` says which eligible pull requests conflict with each other once the first is
+merged onto `main`, with the files: expect those stops in step 2.
 
 Take a stack in its order, all of it or a bottom part; never one without those below it. Fewer than 2 eligible:
 stop and say so.
@@ -201,6 +207,13 @@ git checkout -B <batch branch>   # move the batch branch onto the new commit
 ```
 
 Keep the original author on `--author` (the record's `author`), so the history and any author check stay true.
+
+**A bot's commits and the repo's author check.** A check that accepts only the company's authors usually lets a
+bot's commits through on the bot's own pull request, and refuses them inside a batch, which someone else opened.
+When it does, commit those originals as your person instead, with the bot credited on the commit: add
+`Co-authored-by: <bot name> <bot email>` (the record's `author`) to the message file, or after the fact
+`git rebase --exec` with `git commit --amend --no-edit --reset-author --trailer "Co-authored-by: ..."` on just
+those commits. The content stays exactly as the bot made it: check that the tree is unchanged before pushing.
 Write the message file before the replay:
 
 ```bash
@@ -237,7 +250,9 @@ moved meanwhile is dropped (a multi-commit original that was squash-merged would
 replay). Nothing to commit after the `reset --soft` also means it already landed: drop it, and
 `git checkout <batch branch>` to leave the detached commit.
 
-**On a conflict**, resolve each hunk by **both pull requests' intent** (read both diffs and bodies), never by
+**On a conflict**, resolve it yourself, whether the original is armed or not: a small one always, a large
+one when `candidates` found it eligible. Say on the original what you resolved when you close it (step 3).
+Resolve each hunk by **both pull requests' intent** (read both diffs and bodies), never by
 picking a side:
 
 - Two that each add something (a route, a field, a function, a test, a list entry): keep both.
