@@ -611,3 +611,133 @@ def test_second_review_of_71_requirement_members_named_armed_bots_and_batches() 
     assert got[1].startswith("a dependency update whose versions can't be read")
     assert got[2].startswith("armed: it lands on its own")
     assert got[9] == "a batch itself"
+
+
+def _conflicting(tmp_path: Path, lines: int) -> SimpleNamespace:
+    """A scratch repo whose main and branch `b` each change the same `lines` separate lines of one file, so a
+    merge conflicts in as many hunks; `gone` is deleted on main and changed on `b` (not a content conflict)."""
+    repo = scratch(tmp_path)
+    body = "".join(f"line {i}\n" + "same\n" * 3 for i in range(lines))
+    (repo.root / "f").write_text(body)
+    (repo.root / "gone").write_text("x\n")
+    git(repo.root, "add", "f", "gone")
+    git(repo.root, "commit", "-q", "-m", "chore: two files")
+    start = git(repo.root, "rev-parse", "HEAD")
+    git(repo.root, "tag", "start")
+    git(repo.root, "checkout", "-q", "-b", "b")
+    (repo.root / "f").write_text(body.replace("line", "theirs"))
+    (repo.root / "gone").write_text("y\n")
+    git(repo.root, "commit", "-q", "-am", "fix: theirs")
+    repo.theirs = git(repo.root, "rev-parse", "HEAD")
+    git(repo.root, "checkout", "-q", "main")
+    (repo.root / "f").write_text(body.replace("line", "ours"))
+    git(repo.root, "rm", "-q", "gone")
+    git(repo.root, "commit", "-q", "-am", "fix: ours")
+    git(repo.root, "update-ref", "refs/remotes/origin/main", "HEAD")
+    git(repo.root, "checkout", "-q", "-b", "clean", start)
+    commit(repo.root, "other", "feat: elsewhere")
+    repo.clean = git(repo.root, "rev-parse", "HEAD")
+    git(repo.root, "checkout", "-q", "main")
+    return repo
+
+
+def test_a_test_merge_names_each_conflicting_file_with_its_hunks(
+    tmp_path: Path,
+) -> None:
+    """GitHub's mergeable flag reads as conflicting until it has worked it out, often for minutes after the
+    default branch moves; a local test merge answers at once."""
+    repo = _conflicting(tmp_path, 3)
+    assert pr_batch.merge_conflicts(repo.root, repo.ref, repo.clean) == []
+    got = dict(pr_batch.merge_conflicts(repo.root, repo.ref, repo.theirs))
+    assert got == {"f": 3, "gone": None}, "None: not a content conflict"
+    assert pr_batch.merge_conflicts(repo.root, repo.ref, "0" * 40) is pr_batch.UNKNOWN
+
+
+def test_small_conflicts_are_small_and_others_large() -> None:
+    assert pr_batch.small([("a", 1), ("b", 2)])
+    assert not pr_batch.small([("a", 9)]), "too many hunks"
+    assert not pr_batch.small([("a", 1), ("b", 1), ("c", 1), ("d", 1)]), (
+        "too many files"
+    )
+    assert not pr_batch.small([("a", None)]), (
+        "a delete or rename conflict needs a decision"
+    )
+
+
+def _probing(answers: dict[int, object]):
+    return lambda n, sha: answers.get(n, [])
+
+
+def test_an_armed_pull_request_github_has_not_worked_out_is_tested_locally() -> None:
+    """Armed, with GitHub's flag still unknown: the local test merge decides. Clean or a small conflict is
+    eligible (the batch resolves a small one); a large one stays its owner's while it is being worked on, and
+    is eligible once no one touched it for an hour."""
+    armed = {"merge_method": "squash"}
+    recent = "2026-12-09T11:30:00Z"  # 30 minutes before NOW
+    api = github(
+        [
+            pull(1, auto_merge=armed),
+            pull(2, auto_merge=armed),
+            pull(3, auto_merge=armed, updated_at=recent),
+            pull(4, auto_merge=armed),
+            pull(5),
+        ],
+        **{f"repos/{SLUG}/pulls/{n}": {"mergeable": None} for n in range(1, 6)},
+    )
+    large = [("a", 4), ("b", 4), ("c", 4), ("d", 4)]
+    probe = _probing({1: [], 2: [("f", 2)], 3: large, 4: large, 5: [("f", 1)]})
+    got = {
+        n: why
+        for n, why, _ in pr_batch.candidates(api, SLUG, "main", set(), NOW, probe=probe)
+    }
+    assert got[1] == "eligible"
+    assert (
+        got[2].startswith("eligible") and "f (2 hunks)" in got[2] and "small" in got[2]
+    )
+    assert got[3].startswith("armed with a large conflict"), got[3]
+    assert got[4].startswith("eligible") and "no one touched it for an hour" in got[4]
+    assert got[5].startswith("eligible") and "small" in got[5]
+
+
+def test_an_all_green_pull_request_that_conflicts_is_batched_not_merged_alone() -> None:
+    api = github(
+        [pull(1)],
+        **{
+            f"repos/{SLUG}/commits/sha1/check-runs?per_page=100": checks(
+                ("ci", "success", 12)
+            )
+        },
+    )
+    got = pr_batch.candidates(
+        api, SLUG, "main", set(), NOW, probe=_probing({1: [("f", 1)]})
+    )
+    assert got[0][1].startswith("eligible"), got
+
+
+def test_without_a_local_answer_github_s_flag_still_decides() -> None:
+    api = github(
+        [pull(1, auto_merge={"merge_method": "squash"})],
+        **{f"repos/{SLUG}/pulls/1": {"mergeable": None}},
+    )
+    got = pr_batch.candidates(
+        api, SLUG, "main", set(), NOW, probe=lambda n, sha: pr_batch.UNKNOWN
+    )
+    assert got[0][1].startswith("armed and conflicting")
+
+
+def test_eligible_pull_requests_that_conflict_with_each_other_are_named(
+    tmp_path: Path,
+) -> None:
+    repo = _conflicting(tmp_path, 1)
+    git(repo.root, "checkout", "-q", "-b", "also", "start")
+    (repo.root / "f").write_text((repo.root / "f").read_text().replace("line", "also"))
+    git(repo.root, "commit", "-q", "-am", "fix: also")
+    also = git(repo.root, "rev-parse", "HEAD")
+    assert pr_batch.overlaps(
+        repo.root, "start", [(1, also), (2, repo.theirs), (3, repo.clean)]
+    ) == [(1, 2, ["f"])]
+    # On main, `theirs` already conflicts (its verdict says so), so it pairs with nothing; a change main made
+    # is no conflict between two pull requests.
+    git(repo.root, "checkout", "-q", "-b", "newer", "main")
+    newer = commit(repo.root, "elsewhere", "feat: built on the newer main")
+    assert pr_batch.overlaps(repo.root, repo.ref, [(1, repo.theirs), (2, newer)]) == []
