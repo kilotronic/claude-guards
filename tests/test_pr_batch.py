@@ -348,6 +348,33 @@ def test_landed_names_each_commit_and_flags_one_not_on_the_default_branch(
     assert write[2]["body"].startswith(f"Landed in #50 as {sha[:7]}")
 
 
+def test_landed_finds_an_original_in_a_squash_whose_message_is_the_batch_s_description(
+    tmp_path: Path,
+) -> None:
+    """A repo that squashes with the pull request's description as the message names no original as `(#n)`; the
+    batch's own commits do, and the squash carries the batch's `(#50)`."""
+    repo = scratch(tmp_path)
+    main_at = git(repo.root, "rev-parse", "HEAD")
+    sha = commit(repo.root, "a", "chore: batch two things (#50)\n\nLands #11 and #12.")
+    commit(
+        repo.root, "b", "fix: follow up on the batch (#50) (#51)"
+    )  # cites the batch, isn't it
+    git(repo.root, "update-ref", "refs/remotes/origin/main", "HEAD")
+    api = FakeGitHub(
+        {f"repos/{SLUG}/pulls/50/commits?per_page=100": [
+            {"commit": {"message": "fix: ring the bell (#11)\n\nWhy."}},
+            {"commit": {"message": "docs: say so (#12)"}},
+        ]}
+    )  # fmt: skip
+    originals = [{"number": n, "main_at": main_at} for n in (11, 12, 13)]
+    lines, every = pr_batch.landed(api, repo, 50, originals)
+    short = lines[0].split()[-1]
+    assert sha.startswith(short)
+    assert lines == [f"#11: landed as {short}", f"#12: landed as {short}",
+                     "#13: NOT on origin/main: reopen it, with the reason"]  # fmt: skip
+    assert every is False
+
+
 def test_classic_branch_protection_s_required_checks_count_too() -> None:
     """A repo without rulesets requires its checks in branch protection; a red pull request there is its owner's."""
     api = github(
