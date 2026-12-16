@@ -6,7 +6,7 @@ Two [Claude Code](https://code.claude.com) plugins for agents working in a repos
   why and what to do instead, so the agent can fix its own command and carry on.
 - **work**: working rules for agents, loaded at session start ([`RULES.md`](plugins/work/RULES.md)); the
   `next-item` command, which answers "what should I work on next?" from what the repo states in writing; the skills that claim an item, build it and land it (`pr` opens the pull request and has a fresh
-  agent review it, and `pr-batch` lands several of your own as one); `coordinator`, which makes one session assign the work to
+  agent review it, and `pr-batch` lands several of your own, and Dependabot's and Renovate's patch and minor updates, as one); `coordinator`, which makes one session assign the work to
   other agents; `long-loops` and `add-knowledge`; hooks
   around merging; a hook that refuses a pull request with code and no claim; a hook that puts `next-item`, `park` and `pr-batch` on the Bash tool's `PATH`; and a hook that offers to share what Claude saves to memory. See [The work plugin](#the-work-plugin).
 
@@ -311,7 +311,7 @@ by hand.
 | `branch-prune`  | Deletes branches and worktrees whose work is merged, by the same test as `next-item merged`. Dry run by default                                  |
 | `long-loops`    | Keeps a long-running loop's finished work through a crash: whole records, saved per item, resumed by id                                          |
 | `pr`            | Opens a pull request, has a fresh reviewer agent review it against a five-item checklist, arms auto-merge, confirms it landed                    |
-| `pr-batch`      | Lands several of your open pull requests and bots' minor dependency updates as one, a commit each: closes, reviews, arms, says where each landed |
+| `pr-batch`      | Lands several of your open pull requests, and bots' patch and minor updates, as one, a commit each; reviews and arms it, says where each landed  |
 | `coordinator`   | Makes one session the dispatcher: assigns items in order to sessions, subagents and cloud tasks, paces by the PR and CI queues, relays questions |
 | `add-knowledge` | Moves a memory Claude saved into the file every session reads (a repo's CLAUDE.md or the team's rules) by pull request, or marks it personal     |
 

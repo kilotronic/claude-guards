@@ -539,3 +539,52 @@ def test_record_keeps_the_pull_request_s_login(tmp_path: Path) -> None:
     )
     (one,) = pr_batch.record(FakeGitHub({f"repos/{SLUG}/pulls/1": pr}), repo, [1])
     assert one["login"] == "dependabot[bot]"
+
+
+def test_review_of_71_bot_pull_requests_armed_held_or_unclear_are_left_out() -> None:
+    """A bot's pull request stays open when batched, so it must not read as eligible again while its batch is
+    open; one armed lands on its own; a 0.x title or table, a replacement, and a stray later table are read
+    with care."""
+    major = "a major version update: merge it alone, after reading its release notes"
+    unreadable = "a dependency update whose versions can't be read"
+    stray = (
+        "| Package | Update |\n|---|---|\n\nRelease notes:\n\n"
+        "| Version | Notes |\n|---|---|\n| 2.0 | big |\n"
+    )
+    zero = (
+        "| Package | Type | Update | Change |\n|---|---|---|---|\n"
+        "| ruff | pypi | minor | `0.7.4` → `0.8.0` |\n"
+    )
+    batch = pull(
+        9,
+        head={
+            "sha": "sha9",
+            "ref": "batch/2026-12-16-1-2",
+            "repo": {"full_name": SLUG},
+        },
+        title="chore: batch two updates",
+        body="Lands #1, #2 together, one commit each.\n\nSee #3 for context.",
+    )
+    api = github(
+        [
+            pull(1, user=DEPENDABOT, title="Bump a from 1.0.0 to 1.0.1"),
+            pull(2, user=DEPENDABOT, title="Bump b from 1.0.0 to 1.0.1"),
+            pull(3, user=DEPENDABOT, title="Bump c from 1.0.0 to 1.0.1"),
+            pull(4, user=DEPENDABOT, title="Bump d from 1.0.0 to 1.0.1",
+                 auto_merge={"merge_method": "squash"}),
+            pull(5, user=RENOVATE, title="update dependency ruff to v0.8.0"),
+            pull(6, user=RENOVATE, title="update dependency ruff", body=zero),
+            pull(7, user=DEPENDABOT, title="Bump foo from 1.0 to 2.0", body=stray),
+            pull(8, user=RENOVATE, title="Replace dependency a with b",
+                 body=renovate_body("replacement")),
+            batch,
+        ],
+        **{f"repos/{SLUG}/pulls/4": {"mergeable": True}},
+    )  # fmt: skip
+    got = verdicts(api)
+    assert got[1] == got[2] == "in open batch #9"
+    assert got[3] == "eligible", "only the batch's Lands line counts"
+    assert got[4] == "armed: it lands on its own"
+    assert got[5].startswith(unreadable)
+    assert got[6] == got[7] == major
+    assert got[8].startswith(unreadable)

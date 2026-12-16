@@ -37,6 +37,14 @@ CLOSING = re.compile(
 )
 MIN_AGE = 300  # seconds since the head commit and the last update: younger means someone may be pushing
 DEPENDENCY_BOTS = {"dependabot", "renovate"}
+SMALL = {
+    "minor",
+    "patch",
+    "digest",
+    "pin",
+    "pindigest",
+    "lockfilemaintenance",
+}  # Renovate's non-major kinds
 FROM_TO = re.compile(
     r"\bfrom[ \t]+`?(\S+?)`?[ \t]+to[ \t]+`?(\S+?)`?\.?(?:[ \t]|$)", re.IGNORECASE
 )
@@ -149,9 +157,12 @@ def update_size(pr: dict) -> str | None:
     labels = {(label.get("name") or "").lower() for label in pr.get("labels", [])}
     if "major" in labels or "(major)" in title.lower():
         return "major"
-    kinds = _renovate_updates(body)
-    if kinds:
-        return "major" if "major" in kinds else "minor"
+    rows = _renovate_updates(body)
+    if rows:
+        found = [_major(*change) if change else None for _, change in rows]
+        if True in found or any(kind == "major" for kind, _ in rows):
+            return "major"
+        return "minor" if all(kind in SMALL for kind, _ in rows) else None
     pairs = FROM_TO.findall(title) + UPDATES.findall(body)
     if pairs:
         found = [_major(old, new) for old, new in pairs]
@@ -160,23 +171,40 @@ def update_size(pr: dict) -> str | None:
         return None if None in found else "minor"
     to = TO_VERSION.findall(title)
     if to:  # Renovate's "to v10" names only the new major; a minor or patch names the whole version
-        return "minor" if "." in to[-1] else "major"
+        if "." not in to[-1]:
+            return "major"
+        return (
+            None if to[-1].startswith("0.") else "minor"
+        )  # a 0.x minor is major: unknowable without the old
     return None
 
 
-def _renovate_updates(body: str) -> list[str]:
-    """The `Update` column of Renovate's table (major, minor, patch, digest, ...)."""
-    column, kinds = None, []
+def _renovate_updates(body: str) -> list[tuple[str, tuple[str, str] | None]]:
+    """Each row of Renovate's table: its `Update` (major, minor, patch, digest, ...) and the two versions of its
+    `Change`, when it names two. Only the first table that has an `Update` column and rows."""
+    header: list[str] | None = None
+    rows: list[tuple[str, tuple[str, str] | None]] = []
     for line in body.splitlines():
         if not line.startswith("|"):
-            column = None if kinds else column
+            if rows:
+                break
+            header = None
             continue
-        cells = [c.strip().lower() for c in line.strip().strip("|").split("|")]
-        if column is None:
-            column = cells.index("update") if "update" in cells else None
-        elif column < len(cells) and not set(cells[column]) <= set("-: "):
-            kinds.append(cells[column])
-    return kinds
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if header is None:
+            header = [c.lower() for c in cells]
+            if "update" not in header:
+                header = []
+        elif header and not all(set(c) <= set("-: ") for c in cells):
+            row = dict(zip(header, cells))
+            versions = re.findall(r"`([^`]+)`", row.get("change", ""))
+            rows.append(
+                (
+                    row.get("update", "").lower(),
+                    tuple(versions) if len(versions) == 2 else None,
+                )
+            )
+    return rows
 
 
 def verdict(
@@ -188,8 +216,14 @@ def verdict(
     named: set[int],
     required: list[str],
     now: float,
+    held: dict[int, int] | None = None,
 ) -> str:
+    held = held or {}
     n, login = pr["number"], pr["user"]["login"]
+    if (pr.get("head") or {}).get("ref", "").startswith("batch/"):
+        return "a batch itself"
+    if n in held:
+        return f"in open batch #{held[n]}"
     if login != me and n not in named:
         if not dependency_bot(login):
             return "someone else's: batched only when your person names it"
@@ -198,6 +232,8 @@ def verdict(
             return "a major version update: merge it alone, after reading its release notes"
         if size is None:
             return "a dependency update whose versions can't be read: leave it alone, or have your person name it"
+        if pr.get("auto_merge"):
+            return "armed: it lands on its own"
     if pr.get("draft"):
         return "a draft: its work isn't done"
     head = pr.get("head") or {}
@@ -255,16 +291,29 @@ def candidates(
         one = api(f"repos/{slug}/pulls/{n}")
         if isinstance(one, dict) and one.get("state") == "open":
             pulls.append(one)
+    held = open_batches(pulls)
     out = []
     for pr in sorted(pulls, key=lambda p: p.get("created_at", "")):
         out.append(
             (
                 pr["number"],
-                verdict(api, slug, base, pr, me, named, required, now),
+                verdict(api, slug, base, pr, me, named, required, now, held),
                 pr["title"],
             )
         )
     return out
+
+
+def open_batches(pulls: list[dict]) -> dict[int, int]:
+    """Each pull request an open batch lands (its description's `Lands #a, #b ...` line), with the batch's
+    number. A dependency bot's original stays open while its batch is, so it must not read as free."""
+    held = {}
+    for pr in pulls:
+        if (pr.get("head") or {}).get("ref", "").startswith("batch/"):
+            lands = re.search(r"^Lands (.*)$", pr.get("body") or "", re.MULTILINE)
+            for n in re.findall(r"#(\d+)", lands[1] if lands else ""):
+                held[int(n)] = pr["number"]
+    return held
 
 
 def closing_issues(body: str | None) -> list[int]:
