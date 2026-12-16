@@ -678,11 +678,14 @@ def test_an_armed_pull_request_github_has_not_worked_out_is_tested_locally() -> 
         [
             pull(1, auto_merge=armed),
             pull(2, auto_merge=armed),
-            pull(3, auto_merge=armed, updated_at=recent),
-            pull(4, auto_merge=armed),
+            pull(3, auto_merge=armed),
+            # A comment (the batcher's own, say) moves updated_at but is no one working on it: the hour runs
+            # from the head commit.
+            pull(4, auto_merge=armed, updated_at=recent),
             pull(5),
         ],
         **{f"repos/{SLUG}/pulls/{n}": {"mergeable": None} for n in range(1, 6)},
+        **{f"repos/{SLUG}/commits/sha3": {"commit": {"committer": {"date": recent}}}},
     )
     large = [("a", 4), ("b", 4), ("c", 4), ("d", 4)]
     probe = _probing({1: [], 2: [("f", 2)], 3: large, 4: large, 5: [("f", 1)]})
@@ -695,7 +698,7 @@ def test_an_armed_pull_request_github_has_not_worked_out_is_tested_locally() -> 
         got[2].startswith("eligible") and "f (2 hunks)" in got[2] and "small" in got[2]
     )
     assert got[3].startswith("armed with a large conflict"), got[3]
-    assert got[4].startswith("eligible") and "no one touched it for an hour" in got[4]
+    assert got[4].startswith("eligible") and "no push for an hour" in got[4]
     assert got[5].startswith("eligible") and "small" in got[5]
 
 
@@ -741,3 +744,30 @@ def test_eligible_pull_requests_that_conflict_with_each_other_are_named(
     git(repo.root, "checkout", "-q", "-b", "newer", "main")
     newer = commit(repo.root, "elsewhere", "feat: built on the newer main")
     assert pr_batch.overlaps(repo.root, repo.ref, [(1, repo.theirs), (2, newer)]) == []
+
+
+def test_a_file_name_git_quotes_still_counts_its_hunks(tmp_path: Path) -> None:
+    """Without -z, git quotes a name with non-ASCII characters, a quote or a tab, and the hunks went uncounted."""
+    repo = scratch(tmp_path)
+    name = 'caf\u00e9 "x".txt'
+    (repo.root / name).write_text("a\n")
+    git(repo.root, "add", name)
+    git(repo.root, "commit", "-q", "-m", "chore: a file")
+    git(repo.root, "checkout", "-q", "-b", "b")
+    (repo.root / name).write_text("b\n")
+    git(repo.root, "commit", "-q", "-am", "fix: b")
+    theirs = git(repo.root, "rev-parse", "HEAD")
+    git(repo.root, "checkout", "-q", "main")
+    (repo.root / name).write_text("c\n")
+    git(repo.root, "commit", "-q", "-am", "fix: c")
+    git(repo.root, "update-ref", "refs/remotes/origin/main", "HEAD")
+    assert pr_batch.merge_conflicts(repo.root, repo.ref, theirs) == [(name, 1)]
+
+
+def test_when_the_default_branch_cannot_be_fetched_no_test_merge_decides(
+    tmp_path: Path,
+) -> None:
+    """Offline or signed out, a stale origin/main would answer every verdict: GitHub's flag decides instead."""
+    repo = _conflicting(tmp_path, 1)  # no origin remote: the fetch fails
+    probe = pr_batch.git_probe(repo.root, repo.ref, "main")
+    assert probe(1, repo.theirs) is pr_batch.UNKNOWN

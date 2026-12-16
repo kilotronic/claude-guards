@@ -140,9 +140,10 @@ green, so look at each one's checks yourself. It checks the rules below marked (
   freshly fetched `main` itself (GitHub's own flag reads as conflicting for minutes after `main` moves) and
   names each conflicting file with its hunks. A **small** conflict (up to 3 files and 6 hunks, all of them
   content) is eligible, armed or not: you resolve it while building the batch (step 2). A **large** one on an
-  armed pull request stays with its owner while someone may be on it, and is eligible once no one has touched
-  it for an hour: tell the owning session, or comment on the pull request, either way. When the head can't be
-  fetched, GitHub's flag decides as before, and an armed one it calls conflicting stays its owner's;
+  armed pull request stays with its owner while someone may be on it, and is eligible once its head commit is an
+  hour old (a comment doesn't restart the hour): tell the owning session, or comment on the pull request, either
+  way. When the default branch or the head can't be fetched, GitHub's flag decides as before, and an armed one it
+  calls conflicting stays its owner's;
 - (✓) no **required** check failed on its head (a red pull request poisons the batch; leave it to its owner).
   Queued, pending or cancelled checks are fine, and so is a failure while another run on the same commit still
   goes on (a re-run);

@@ -37,13 +37,13 @@ CLOSING = re.compile(
     r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?[ \t]+#(\d+)\b", re.IGNORECASE
 )
 MIN_AGE = 300  # seconds since the head commit and the last update: younger means someone may be pushing
-STALE = 3600  # an armed pull request with a large conflict, untouched this long, has no one fixing it
+STALE = 3600  # an armed pull request with a large conflict, no push for this long, has no one fixing it
 # A small conflict is the common one, two pull requests adding beside each other (an import, a route, a test, a
 # list entry), which the batch resolves by keeping both. More files or hunks than this, or a delete or rename
 # conflict, usually means two designs met: that needs whoever is working on it.
 SMALL_FILES = 3
 SMALL_HUNKS = 6
-UNKNOWN = object()  # the test merge could not run (a head not fetched, a git too old): GitHub's flag decides
+UNKNOWN = object()  # no test merge (default branch or head not fetched, git too old): GitHub's flag decides
 DEPENDENCY_BOTS = {"dependabot", "renovate"}
 SMALL = {
     "minor",
@@ -78,7 +78,7 @@ def merge_conflicts(
             return UNKNOWN
         base = found.stdout.strip()
     merged = run(
-        ["git", "merge-tree", "--write-tree", f"--merge-base={base}", onto, head],
+        ["git", "merge-tree", "--write-tree", "-z", f"--merge-base={base}", onto, head],
         root,
         check=False,
     )
@@ -86,12 +86,13 @@ def merge_conflicts(
         return []
     if merged.returncode != 1:
         return UNKNOWN
-    lines = merged.stdout.splitlines()
-    tree, paths = lines[0], []
-    for line in lines[1:]:
-        if not line.strip():
+    # -z: names come unquoted, each entry ends in NUL, and an empty entry ends the conflicted files.
+    entries = merged.stdout.split("\0")
+    tree, paths = entries[0], []
+    for entry in entries[1:]:
+        if not entry:
             break
-        path = line.split("\t", 1)[-1]
+        path = entry.split("\t", 1)[-1]
         if path not in paths:
             paths.append(path)
     out: Conflicts = []
@@ -121,10 +122,15 @@ def _described(conflicts: Conflicts) -> str:
 
 def git_probe(root: Path, onto: str, base_branch: str) -> Probe:
     """Test-merges each pull request's head onto the freshly fetched default branch, fetching the head first
-    when it isn't here."""
-    run(["git", "fetch", "-q", "origin", base_branch], root, check=False, timeout=120)
+    when it isn't here. When the default branch can't be fetched (offline, signed out), it answers nothing:
+    a stale copy would misjudge every one, so GitHub's flag decides."""
+    fetched = run(
+        ["git", "fetch", "-q", "origin", base_branch], root, check=False, timeout=120
+    )
 
     def probe(n: int, sha: str) -> object:
+        if fetched.returncode != 0:
+            return UNKNOWN
         have = ["git", "cat-file", "-e", f"{sha}^{{commit}}"]
         if run(have, root, check=False).returncode != 0:
             run(
@@ -388,10 +394,13 @@ def verdict(
             note = (
                 f"; {where}: large, resolve it by both changes' intent or leave it out"
             )
-        elif any(now - t < STALE for t in stamps):
+        # From the head commit only: updated_at moves on every comment, the batcher's own note included.
+        elif committed and now - _when(committed) < STALE:
             return f"armed with a large conflict ({where}): its owner's while someone may be on it (an hour)"
         else:
-            note = f"; {where}: large, but no one touched it for an hour, so the batch resolves it"
+            note = (
+                f"; {where}: large, but no push for an hour, so the batch resolves it"
+            )
     state = check_state(api, slug, head["sha"], required)
     if state == "failed":
         return "a required check failed: its owner's"
