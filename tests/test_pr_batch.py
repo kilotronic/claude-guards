@@ -31,7 +31,9 @@ class FakeGitHub:
     ) -> object:
         self.calls.append((method, route, fields))
         if method != "GET":
-            return None if route in self.failing else {}
+            if route in self.failing:
+                return None
+            return self.routes.get((method, route), {})
         return self.routes.get(route)
 
     def writes(self) -> list[tuple[str, str, dict | None]]:
@@ -119,6 +121,31 @@ def verdicts(api: FakeGitHub, named: set[int] = frozenset()) -> dict[int, str]:
     return {
         n: why for n, why, _ in pr_batch.candidates(api, SLUG, "main", set(named), NOW)
     }
+
+
+def test_signed_in_as_a_github_app_its_own_pull_requests_are_yours() -> None:
+    """An app's installation token may not read REST `user` (403), so `me` came back empty and every pull
+    request read as someone else's. GraphQL's viewer names the app, as pull requests' authors spell it."""
+    bot = {"login": "agents[bot]"}
+    api = github(
+        [pull(1, user=bot), pull(2, user=bot), pull(3, user={"login": "ann"})],
+        user=None,
+    )
+    api.routes[("POST", "graphql")] = {"data": {"viewer": {"login": "agents[bot]"}}}
+    got = verdicts(api)
+    assert got[1] == got[2] == "eligible"
+    assert got[3].startswith("someone else's")
+
+
+def test_when_github_names_no_one_candidates_stops_instead_of_finding_nothing() -> None:
+    """Unknown, every pull request would read as someone else's: an empty answer that looks like a real one."""
+    api = github([pull(1)], user=None)
+    try:
+        verdicts(api)
+    except RuntimeError as e:
+        assert "who is signed in" in str(e)
+    else:
+        raise AssertionError("expected a RuntimeError")
 
 
 def test_a_required_check_that_failed_inside_a_cancelled_run_counts_as_pending() -> (
