@@ -36,6 +36,12 @@ CLOSING = re.compile(
     r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?[ \t]+#(\d+)\b", re.IGNORECASE
 )
 MIN_AGE = 300  # seconds since the head commit and the last update: younger means someone may be pushing
+DEPENDENCY_BOTS = {"dependabot", "renovate"}
+FROM_TO = re.compile(
+    r"\bfrom[ \t]+`?(\S+?)`?[ \t]+to[ \t]+`?(\S+?)`?\.?(?:[ \t]|$)", re.IGNORECASE
+)
+UPDATES = re.compile(r"^Updates `[^`]+` from (\S+) to (\S+?)\.?$", re.MULTILINE)
+TO_VERSION = re.compile(r"\bto v?(\d+(?:\.\d+)*)\b(?!\.\d)", re.IGNORECASE)
 
 # api(route, method, fields) -> parsed JSON or None. Tests pass a fake.
 Api = Callable[..., object]
@@ -120,6 +126,59 @@ def _still_running(api: Api, slug: str, sha: str, workflow_id: object) -> bool:
     )
 
 
+def dependency_bot(login: str) -> bool:
+    """Dependabot or Renovate, as REST (`dependabot[bot]`) or `gh` (`app/dependabot`) spells it; never a person."""
+    if login.endswith("[bot]"):
+        return login[: -len("[bot]")] in DEPENDENCY_BOTS
+    return login.startswith("app/") and login[len("app/") :] in DEPENDENCY_BOTS
+
+
+def _major(old: str, new: str) -> bool | None:
+    """Whether going from one version to the other changes its major (for 0.x, its minor); None if unreadable."""
+    a, b = (re.fullmatch(r"v?(\d+)(?:\.(\d+))?(?:[.+-].*)?", v) for v in (old, new))
+    if not (a and b):
+        return None
+    (am, an), (bm, bn) = ((int(m[1]), int(m[2] or 0)) for m in (a, b))
+    return am != bm or (am == 0 and an != bn)
+
+
+def update_size(pr: dict) -> str | None:
+    """`major` or `minor` (patch included) for a dependency update, from its title, labels and body as
+    Dependabot and Renovate write them; None when they say nothing readable. A group is major if any member is."""
+    title, body = pr.get("title") or "", pr.get("body") or ""
+    labels = {(label.get("name") or "").lower() for label in pr.get("labels", [])}
+    if "major" in labels or "(major)" in title.lower():
+        return "major"
+    kinds = _renovate_updates(body)
+    if kinds:
+        return "major" if "major" in kinds else "minor"
+    pairs = FROM_TO.findall(title) + UPDATES.findall(body)
+    if pairs:
+        found = [_major(old, new) for old, new in pairs]
+        if True in found:
+            return "major"
+        return None if None in found else "minor"
+    to = TO_VERSION.findall(title)
+    if to:  # Renovate's "to v10" names only the new major; a minor or patch names the whole version
+        return "minor" if "." in to[-1] else "major"
+    return None
+
+
+def _renovate_updates(body: str) -> list[str]:
+    """The `Update` column of Renovate's table (major, minor, patch, digest, ...)."""
+    column, kinds = None, []
+    for line in body.splitlines():
+        if not line.startswith("|"):
+            column = None if kinds else column
+            continue
+        cells = [c.strip().lower() for c in line.strip().strip("|").split("|")]
+        if column is None:
+            column = cells.index("update") if "update" in cells else None
+        elif column < len(cells) and not set(cells[column]) <= set("-: "):
+            kinds.append(cells[column])
+    return kinds
+
+
 def verdict(
     api: Api,
     slug: str,
@@ -130,9 +189,15 @@ def verdict(
     required: list[str],
     now: float,
 ) -> str:
-    n = pr["number"]
-    if pr["user"]["login"] != me and n not in named:
-        return "someone else's: batched only when your person names it"
+    n, login = pr["number"], pr["user"]["login"]
+    if login != me and n not in named:
+        if not dependency_bot(login):
+            return "someone else's: batched only when your person names it"
+        size = update_size(pr)
+        if size == "major":
+            return "a major version update: merge it alone, after reading its release notes"
+        if size is None:
+            return "a dependency update whose versions can't be read: leave it alone, or have your person name it"
     if pr.get("draft"):
         return "a draft: its work isn't done"
     head = pr.get("head") or {}
@@ -234,6 +299,7 @@ def record(api: Api, repo: Repo, numbers: list[int]) -> list[dict]:
             {
                 "number": n,
                 "title": pr["title"],
+                "login": pr["user"]["login"],
                 "head": pr["head"]["ref"],
                 "sha": sha,
                 "base": pr["base"]["ref"],
@@ -306,17 +372,22 @@ def close(api: Api, repo: Repo, combined: int, originals: list[dict]) -> list[st
             )
             continue
         armed = "on" if o["armed"] else "off"
-        if api(f"repos/{slug}/pulls/{n}", "PATCH", {"state": "closed"}) is None:
+        bot = dependency_bot(o.get("login", ""))
+        if bot:
+            # Closing it tells the bot to skip this version; it closes the pull request itself once the batch lands.
+            text = (
+                f"Batched into #{combined}. Left open: closing it would tell the bot to skip this version. It"
+                f" closes this itself once the batch lands on the default branch.{FOOTER}"
+            )
+        elif api(f"repos/{slug}/pulls/{n}", "PATCH", {"state": "closed"}) is None:
             out.append(f"#{n}: NOT closed: GitHub refused; close it by hand")
             continue
-        noted = api(
-            f"repos/{slug}/issues/{n}/comments",
-            "POST",
-            {
-                "body": f"Closed: batched into #{combined}, so its own checks stop. Reopened if the batch has"
+        else:
+            text = (
+                f"Closed: batched into #{combined}, so its own checks stop. Reopened if the batch has"
                 f" to give it back. Auto-merge was {armed}.{FOOTER}"
-            },
-        )
+            )
+        noted = api(f"repos/{slug}/issues/{n}/comments", "POST", {"body": text})
         found = api(
             f"repos/{slug}/actions/runs?"
             + urllib.parse.urlencode({"branch": o["head"], "per_page": "20"})
@@ -329,7 +400,12 @@ def close(api: Api, repo: Repo, combined: int, originals: list[dict]) -> list[st
         for run_id in live:
             api(f"repos/{slug}/actions/runs/{run_id}/cancel", "POST")
         note = "" if noted is not None else "; its note failed: say why on it by hand"
-        out.append(f"#{n}: closed; cancelled {len(live)} run(s){note}")
+        done = (
+            "left open (a dependency bot's: it closes it once the batch lands)"
+            if bot
+            else "closed"
+        )
+        out.append(f"#{n}: {done}; cancelled {len(live)} run(s){note}")
     return out
 
 

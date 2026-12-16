@@ -418,3 +418,124 @@ def test_the_issues_an_original_closes_come_from_its_closing_keywords() -> None:
     assert pr_batch.closing_issues(body) == [3, 4, 6, 12]
     assert pr_batch.closing_issues(None) == []
     assert pr_batch.closing_issues("Resolved\n#10 remains open") == []
+
+
+DEPENDABOT = {"login": "dependabot[bot]"}
+RENOVATE = {"login": "renovate[bot]"}
+
+
+def renovate_body(*updates: str) -> str:
+    """Renovate's table, one row per (package, update type)."""
+    rows = "\n".join(
+        f"| [p{i}](https://example.com) | action | {u} | `v1.0.0` → `v1.0.1` |"
+        for i, u in enumerate(updates)
+    )
+    return f"This PR contains the following updates:\n\n| Package | Type | Update | Change |\n|---|---|---|---|\n{rows}\n"
+
+
+def test_dependency_bots_patch_and_minor_updates_are_batched_without_being_named() -> (
+    None
+):
+    """Dependabot and Renovate open pull requests under their own logins; their small updates are what a batch is
+    for. Someone else's pull request still needs naming."""
+    api = github(
+        [
+            pull(1, user=DEPENDABOT, title="Bump requests from 2.31.0 to 2.32.3"),
+            pull(2, user=RENOVATE, title="chore(deps): update dependency ruff to v0.8.4",
+                 body=renovate_body("patch")),
+            pull(3, user={"login": "app/dependabot"},
+                 title="build(deps): bump lodash from 4.17.20 to 4.18.0 in /web"),
+            pull(4, user=RENOVATE, title="chore(deps): update all non-major dependencies",
+                 body=renovate_body("minor", "patch", "digest")),
+            pull(5, user={"login": "renovate"}, title="Bump x from 1.0.0 to 1.0.1"),
+        ]
+    )  # fmt: skip
+    got = verdicts(api)
+    assert got[1] == got[2] == got[3] == got[4] == "eligible"
+    assert got[5].startswith("someone else's"), "a person's login is not the bot's"
+
+
+def test_a_major_update_is_merged_alone_and_unreadable_versions_are_left_alone() -> (
+    None
+):
+    major = "a major version update: merge it alone, after reading its release notes"
+    grouped = (
+        "Bumps the pip group with 2 updates: [a](x) and [b](y).\n"
+        "Updates `a` from 1.2.0 to 1.3.0\n- [Release notes](x)\n"
+        "Updates `b` from 3.9.1 to 4.0.0\n"
+    )
+    api = github(
+        [
+            pull(1, user=DEPENDABOT, title="Bump flask from 2.3.3 to 3.0.0"),
+            pull(2, user=DEPENDABOT, title="Bump pydantic from 0.9.2 to 0.10.0"),
+            pull(3, user=DEPENDABOT, title="Bump pydantic from 0.9.2 to 0.9.3"),
+            pull(4, user=RENOVATE, title="chore(deps): update astral-sh/setup-uv action to v10",
+                 body=renovate_body("major")),
+            pull(5, user=RENOVATE, title="Update dependency foo to v2"),
+            pull(6, user=RENOVATE, title="Update dependency foo to v2.1.0",
+                 labels=[{"name": "major"}]),
+            pull(7, user=RENOVATE, title="Update all dependencies",
+                 body=renovate_body("minor", "major")),
+            pull(8, user=DEPENDABOT, title="Bump the pip group with 2 updates", body=grouped),
+            pull(9, user=DEPENDABOT, title="Bump the pip group with 1 update",
+                 body="Updates `a` from 1.2.0 to 1.3.0\n"),
+            pull(10, user=DEPENDABOT, title="Bump actions/cache from 1a2b3c4 to 5d6e7f8"),
+            pull(11, user=RENOVATE, title="Update dependency foo (major)"),
+            pull(12, user=RENOVATE, title="Update some things"),
+        ]
+    )  # fmt: skip
+    got = verdicts(api)
+    for n in (1, 2, 4, 5, 6, 7, 8, 11):
+        assert got[n] == major, (n, got[n])
+    assert got[3] == got[9] == "eligible"
+    for n in (10, 12):
+        assert got[n].startswith("a dependency update whose versions can't be read"), (
+            n,
+            got[n],
+        )
+    assert verdicts(api, {1, 10})[1] == "eligible", "your person may name a major one"
+    assert verdicts(api, {1, 10})[10] == "eligible"
+
+
+def test_close_leaves_a_dependency_bot_s_pull_request_open(tmp_path: Path) -> None:
+    """Closing a Dependabot or Renovate pull request tells the bot to skip that version; it closes the pull
+    request itself once the batch lands. Its runs are still cancelled."""
+    originals = [
+        {"number": 1, "sha": "sha1", "head": "dependabot/pip/a", "armed": False,
+         "login": "dependabot[bot]"},
+    ]  # fmt: skip
+    api = FakeGitHub(
+        {
+            f"repos/{SLUG}/pulls/1": pull(1, user=DEPENDABOT),
+            f"repos/{SLUG}/actions/runs?branch=dependabot%2Fpip%2Fa&per_page=20": {
+                "workflow_runs": [{"id": 7, "status": "queued", "head_sha": "sha1"}]
+            },
+        }
+    )
+    repo = scratch(tmp_path)
+    git(repo.root, "switch", "-q", "-c", "batch")
+    commit(repo.root, "f1", "chore(deps): bump a from 1.0.0 to 1.0.1 (#1)")
+    lines = pr_batch.close(api, repo, 50, originals)
+    assert lines == [
+        "#1: left open (a dependency bot's: it closes it once the batch lands); cancelled 1 run(s)"
+    ]
+    writes = api.writes()
+    assert not [w for w in writes if w[0] == "PATCH"], "never closed"
+    (note,) = [w for w in writes if w[1].endswith("/1/comments")]
+    assert "#50" in note[2]["body"] and "Left open" in note[2]["body"]
+    assert ("POST", f"repos/{SLUG}/actions/runs/7/cancel", None) in writes
+
+
+def test_record_keeps_the_pull_request_s_login(tmp_path: Path) -> None:
+    """close reads it to tell a dependency bot's pull request from the rest."""
+    repo = scratch(tmp_path)
+    git(repo.root, "switch", "-q", "-c", "b1")
+    sha = commit(repo.root, "f1", "fix: one")
+    git(repo.root, "update-ref", "refs/pull/1/head", sha)
+    git(repo.root, "switch", "-q", "main")
+    git(repo.root, "remote", "add", "origin", str(repo.root))
+    pr = pull(
+        1, user=DEPENDABOT, head={"sha": sha, "ref": "b1", "repo": {"full_name": SLUG}}
+    )
+    (one,) = pr_batch.record(FakeGitHub({f"repos/{SLUG}/pulls/1": pr}), repo, [1])
+    assert one["login"] == "dependabot[bot]"
