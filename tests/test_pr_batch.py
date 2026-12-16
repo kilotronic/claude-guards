@@ -584,7 +584,30 @@ def test_review_of_71_bot_pull_requests_armed_held_or_unclear_are_left_out() -> 
     got = verdicts(api)
     assert got[1] == got[2] == "in open batch #9"
     assert got[3] == "eligible", "only the batch's Lands line counts"
-    assert got[4] == "armed: it lands on its own"
+    assert got[4].startswith("armed: it lands on its own")
     assert got[5].startswith(unreadable)
     assert got[6] == got[7] == major
     assert got[8].startswith(unreadable)
+
+
+def test_second_review_of_71_requirement_members_named_armed_bots_and_batches() -> None:
+    """A Dependabot group member written as a new requirement names no old version; an armed bot's pull request
+    stays armed even when named (close never closes it, so it would land alone); a batch is no candidate."""
+    group = (
+        "Updates the requirements on [a](x) and [b](y) to permit the latest version.\n"
+        "Updates `a` from 1.2.0 to 1.3.0\nUpdates `b` to 3.0.0\n"
+    )
+    batch = pull(9, head={"sha": "sha9", "ref": "batch/x", "repo": {"full_name": SLUG}})
+    api = github(
+        [
+            pull(1, user=DEPENDABOT, title="Bump the pip group with 2 updates", body=group),
+            pull(2, user=DEPENDABOT, title="Bump d from 1.0.0 to 1.0.1",
+                 auto_merge={"merge_method": "squash"}),
+            batch,
+        ],
+        **{f"repos/{SLUG}/pulls/2": {"mergeable": True}},
+    )  # fmt: skip
+    got = verdicts(api, {2})
+    assert got[1].startswith("a dependency update whose versions can't be read")
+    assert got[2].startswith("armed: it lands on its own")
+    assert got[9] == "a batch itself"

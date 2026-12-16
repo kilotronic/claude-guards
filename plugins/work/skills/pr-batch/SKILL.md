@@ -2,9 +2,9 @@
 name: pr-batch
 description:
   Clear a pull request backlog by putting several of your own open pull requests (default 10) into one new
-  pull request, one commit per original, resolving conflicts, closing the originals once they are batched,
-  having a fresh reviewer agent review the combined pull request, landing it with auto-merge in the repo's
-  merge method, then noting on each original where it landed. Batches only pull requests you opened, and
+  pull request, one commit per original, resolving conflicts, closing the originals once they are batched (a
+  dependency bot's is left open), having a fresh reviewer agent review the combined pull request, landing it
+  with auto-merge in the repo's merge method, then noting on each original where it landed. Batches only pull requests you opened, and
   Dependabot's and Renovate's patch and minor updates, unless your person names another. One repair attempt
   on failure, then it reopens the originals and says so. Use for "batch the PR backlog", "clear the PRs",
   "combine these pull requests".
@@ -45,9 +45,12 @@ bot writes them, and leaves out:
   it is merged alone, after someone reads its release notes;
 - **an update whose versions it can't read** (a Dependabot title naming commit SHAs, a `0.x` version with no old
   one to compare, a Renovate `replacement`, an unusual title): leave it alone;
-- **one already armed**: it lands on its own;
+- **one armed**, even when named: it lands on its own, and `close` leaves a bot's open, so it would still land
+  alone; disarm it first to batch it;
 - **one an open batch lands** (`in open batch #<n>`, from the batch's `Lands #a, #b ...` line): a bot's pull
-  request stays open while its batch is, so this keeps a second batch from taking it again.
+  request stays open while its batch is, so this keeps a second batch from taking it again. Once that batch
+  has merged, the bot may take hours to close it, and it reads eligible meanwhile: leave out any whose `(#<n>)`
+  is already on `main` (`git log origin/main -F --grep='(#<n>)'`).
 
 Renovate's digest, pin and lock file maintenance updates count as minor. Your person may still name a major or
 unreadable one by number. A bot's pull request is never closed when batched: step 3 says
@@ -335,7 +338,8 @@ request landed first) or conflicts, disarm (`gh pr merge <combined> --disable-au
 rerun the quick checks, `git push --force-with-lease`, re-arm as above and wait once more; conflicts resolved by
 hand go back through the review. At each look, read each original
 (`gh pr view <n> --json state,headRefOid,autoMergeRequest`): reopened, re-armed, or a head that moved from the
-recorded one means its owner took it back (a dependency bot's moved head does not: see above). Say so on the combined pull request, and leave that original out of step 5.
+recorded one means its owner took it back (a dependency bot's original reads open and may move: neither counts;
+see above). Say so on the combined pull request, and leave that original out of step 5.
 
 ## 4. On failure: one repair, then give up
 

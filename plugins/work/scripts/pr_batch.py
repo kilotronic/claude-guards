@@ -48,7 +48,7 @@ SMALL = {
 FROM_TO = re.compile(
     r"\bfrom[ \t]+`?(\S+?)`?[ \t]+to[ \t]+`?(\S+?)`?\.?(?:[ \t]|$)", re.IGNORECASE
 )
-UPDATES = re.compile(r"^Updates `[^`]+` from (\S+) to (\S+?)\.?$", re.MULTILINE)
+UPDATES = re.compile(r"^Updates `[^`]+` (?:from (\S+) )?to (\S+?)\.?$", re.MULTILINE)
 TO_VERSION = re.compile(r"\bto v?(\d+(?:\.\d+)*)\b(?!\.\d)", re.IGNORECASE)
 
 # api(route, method, fields) -> parsed JSON or None. Tests pass a fake.
@@ -232,8 +232,10 @@ def verdict(
             return "a major version update: merge it alone, after reading its release notes"
         if size is None:
             return "a dependency update whose versions can't be read: leave it alone, or have your person name it"
-        if pr.get("auto_merge"):
-            return "armed: it lands on its own"
+    if dependency_bot(login) and pr.get(
+        "auto_merge"
+    ):  # close leaves it open, so it would still land alone
+        return "armed: it lands on its own (disarm it to batch it)"
     if pr.get("draft"):
         return "a draft: its work isn't done"
     head = pr.get("head") or {}
