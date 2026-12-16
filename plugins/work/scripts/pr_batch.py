@@ -159,6 +159,16 @@ def verdict(
     return "eligible"
 
 
+def whoami(api: Api) -> str:
+    """The signed-in login, spelled as pull requests' authors are. A GitHub App's installation token may not
+    read REST `user`; GraphQL's viewer still names it (`<app>[bot]`)."""
+    login = (api("user") or {}).get("login")
+    if login:
+        return login
+    found = api("graphql", "POST", {"query": "{viewer{login}}"}) or {}
+    return ((found.get("data") or {}).get("viewer") or {}).get("login", "")
+
+
 def candidates(
     api: Api,
     slug: str,
@@ -167,7 +177,11 @@ def candidates(
     now: float,
     required: list[str] | None = None,
 ) -> list[tuple[int, str, str]]:
-    me = (api("user") or {}).get("login", "")
+    me = whoami(api)
+    if not me:
+        raise RuntimeError(
+            "GitHub didn't say who is signed in, so no pull request reads as yours"
+        )
     pulls = api(f"repos/{slug}/pulls?state=open&per_page=100") or []
     if required is None:
         required = required_checks(api, slug, base)

@@ -38,6 +38,12 @@ green and in the way. Say which pull requests you left out for this reason.
 Every session of one person is the same `@me`, so a pull request of yours may be another session's work in
 progress: see "not being changed" in step 1.
 
+**Signed in as a GitHub App** (`gh auth status` shows `<app>[bot]`, often through `GH_TOKEN`), `@me` is the app,
+and `pr-batch candidates` treats the app's pull requests as yours. A team's agents may share one app, so some may
+be another person's agents' work: leave out any whose issue or description names someone else as its owner,
+and say which. Your person's pull requests under their own login now read as someone else's: batch them only
+when your person names them, by number.
+
 ## Arguments
 
 `$ARGUMENTS`: `[N | <pr> <pr> ...] [--dry-run]`
