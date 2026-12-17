@@ -349,31 +349,54 @@ def test_landed_names_each_commit_and_flags_one_not_on_the_default_branch(
     assert write[2]["body"].startswith(f"Landed in #50 as {sha[:7]}")
 
 
+BATCH_COMMITS = {f"repos/{SLUG}/pulls/50/commits?per_page=100": [
+    {"commit": {"message": "fix: ring the bell (#11)\n\nWhy."}},
+    {"commit": {"message": "docs: say so (#12)"}},
+]}  # fmt: skip
+
+
 def test_landed_finds_an_original_in_a_squash_whose_message_is_the_batch_s_description(
     tmp_path: Path,
 ) -> None:
-    """A repo that squashes with the pull request's description as the message names no original as `(#n)`; the
-    batch's own commits do, and the squash carries the batch's `(#50)`."""
+    """A repo that squashes with the pull request's description as the message names no original as `(#n)`, nor
+    the batch itself; the merged batch's own commits name the originals, and GitHub names its merge commit."""
     repo = scratch(tmp_path)
     main_at = git(repo.root, "rev-parse", "HEAD")
-    sha = commit(repo.root, "a", "chore: batch two things (#50)\n\nLands #11 and #12.")
-    commit(
-        repo.root, "b", "fix: follow up on the batch (#50) (#51)"
-    )  # cites the batch, isn't it
+    sha = commit(repo.root, "a", "Batch two things\n\nLands #11 and #12.")
+    commit(repo.root, "b", "fix: follow up on the batch #50 (#51)")
     git(repo.root, "update-ref", "refs/remotes/origin/main", "HEAD")
     api = FakeGitHub(
-        {f"repos/{SLUG}/pulls/50/commits?per_page=100": [
-            {"commit": {"message": "fix: ring the bell (#11)\n\nWhy."}},
-            {"commit": {"message": "docs: say so (#12)"}},
-        ]}
+        {**BATCH_COMMITS,
+         f"repos/{SLUG}/pulls/50": {"number": 50, "merged": True, "merge_commit_sha": sha}}
     )  # fmt: skip
     originals = [{"number": n, "main_at": main_at} for n in (11, 12, 13)]
     lines, every = pr_batch.landed(api, repo, 50, originals)
     short = lines[0].split()[-1]
     assert sha.startswith(short)
-    assert lines == [f"#11: landed as {short}", f"#12: landed as {short}",
+    assert lines == [f"#11: landed in #50 as {short}", f"#12: landed in #50 as {short}",
                      "#13: NOT on origin/main: reopen it, with the reason"]  # fmt: skip
     assert every is False
+    bodies = [w[2]["body"] for w in api.writes()]
+    assert [b.split(".")[0] for b in bodies] == [f"Landed in #50 as {short}"] * 2
+
+
+def test_landed_takes_no_squash_for_a_batch_not_merged_or_not_on_the_default_branch(
+    tmp_path: Path,
+) -> None:
+    """The batch's commits alone prove nothing: it must be merged, and its merge commit on the default branch."""
+    repo = scratch(tmp_path)
+    main_at = git(repo.root, "rev-parse", "HEAD")
+    elsewhere = commit(repo.root, "a", "Batch two things")
+    git(repo.root, "reset", "-q", "--hard", main_at)
+    originals = [{"number": 11, "main_at": main_at}]
+    for batch in ({"number": 50, "merged": False, "merge_commit_sha": elsewhere},
+                  {"number": 50, "merged": True, "merge_commit_sha": elsewhere},
+                  None):  # fmt: skip
+        api = FakeGitHub({**BATCH_COMMITS, f"repos/{SLUG}/pulls/50": batch})
+        lines, every = pr_batch.landed(api, repo, 50, originals)
+        assert lines == ["#11: NOT on origin/main: reopen it, with the reason"]
+        assert every is False
+        assert not api.writes()
 
 
 def test_classic_branch_protection_s_required_checks_count_too() -> None:
