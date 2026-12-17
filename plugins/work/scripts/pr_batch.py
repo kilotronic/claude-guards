@@ -62,6 +62,18 @@ TO_VERSION = re.compile(r"\bto v?(\d+(?:\.\d+)*)\b(?!\.\d)", re.IGNORECASE)
 # api(route, method, fields) -> parsed JSON or None. Tests pass a fake.
 Api = Callable[..., object]
 # Conflicts: (path, conflicting hunks, or None when it is not a content conflict) for each file; [] is clean.
+# The same answers whoever runs it: one conflict style for counting hunks (git joins nearby conflicts in some
+# styles and not in others), and a name for the probe commit, which a machine with none (CI) refuses to make up.
+GIT_FIXED = (
+    "git",
+    "-c",
+    "merge.conflictstyle=merge",
+    "-c",
+    "user.name=pr-batch probe",
+    "-c",
+    "user.email=pr-batch-probe@invalid",
+)
+
 Conflicts = (
     "list[tuple[str, int | None]]"  # a string: Python 3.9 cannot evaluate `int | None`
 )
@@ -80,7 +92,15 @@ def merge_conflicts(
             return UNKNOWN
         base = found.stdout.strip()
     merged = run(
-        ["git", "merge-tree", "--write-tree", "-z", f"--merge-base={base}", onto, head],
+        [
+            *GIT_FIXED,
+            "merge-tree",
+            "--write-tree",
+            "-z",
+            f"--merge-base={base}",
+            onto,
+            head,
+        ],
         root,
         check=False,
     )
@@ -157,13 +177,13 @@ def overlaps(
     out = []
     for i, (a, sha_a) in enumerate(heads):
         merged = run(
-            ["git", "merge-tree", "--write-tree", onto, sha_a], root, check=False
+            [*GIT_FIXED, "merge-tree", "--write-tree", onto, sha_a], root, check=False
         )
         if merged.returncode != 0:
             continue
         both = run(
             [
-                "git",
+                *GIT_FIXED,
                 "commit-tree",
                 merged.stdout.split()[0],
                 "-p",

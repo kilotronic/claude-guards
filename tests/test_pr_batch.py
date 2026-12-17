@@ -12,6 +12,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pr_batch
+import pytest
 
 SLUG = "example/widgets"
 NOW = calendar.timegm((2026, 12, 9, 12, 0, 0, 0, 0, 0))
@@ -613,11 +614,31 @@ def test_second_review_of_71_requirement_members_named_armed_bots_and_batches() 
     assert got[9] == "a batch itself"
 
 
+@pytest.fixture(params=["merge", "zdiff3"])
+def like_ci(request, tmp_path_factory, monkeypatch) -> None:
+    """The tool's own git calls under a global config like CI's (no name or email, so git may not make one up)
+    or like a person's (another conflict style): its answers must not change."""
+    config = tmp_path_factory.mktemp("home") / "gitconfig"
+    config.write_text(
+        f"[user]\n\tuseConfigOnly = true\n[merge]\n\tconflictstyle = {request.param}\n"
+    )
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(config))
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    for name in (
+        "GIT_AUTHOR_NAME",
+        "GIT_AUTHOR_EMAIL",
+        "GIT_COMMITTER_NAME",
+        "GIT_COMMITTER_EMAIL",
+    ):
+        monkeypatch.delenv(name, raising=False)
+
+
 def _conflicting(tmp_path: Path, lines: int) -> SimpleNamespace:
     """A scratch repo whose main and branch `b` each change the same `lines` separate lines of one file, so a
     merge conflicts in as many hunks; `gone` is deleted on main and changed on `b` (not a content conflict)."""
     repo = scratch(tmp_path)
-    body = "".join(f"line {i}\n" + "same\n" * 3 for i in range(lines))
+    # 5 unchanged lines between changes: git joins conflicts 3 or fewer lines apart in its default style
+    body = "".join(f"line {i}\n" + "same\n" * 5 for i in range(lines))
     (repo.root / "f").write_text(body)
     (repo.root / "gone").write_text("x\n")
     git(repo.root, "add", "f", "gone")
@@ -642,7 +663,7 @@ def _conflicting(tmp_path: Path, lines: int) -> SimpleNamespace:
 
 
 def test_a_test_merge_names_each_conflicting_file_with_its_hunks(
-    tmp_path: Path,
+    tmp_path: Path, like_ci: None
 ) -> None:
     """GitHub's mergeable flag reads as conflicting until it has worked it out, often for minutes after the
     default branch moves; a local test merge answers at once."""
@@ -729,7 +750,7 @@ def test_without_a_local_answer_github_s_flag_still_decides() -> None:
 
 
 def test_eligible_pull_requests_that_conflict_with_each_other_are_named(
-    tmp_path: Path,
+    tmp_path: Path, like_ci: None
 ) -> None:
     repo = _conflicting(tmp_path, 1)
     git(repo.root, "checkout", "-q", "-b", "also", "start")
