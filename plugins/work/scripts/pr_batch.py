@@ -639,6 +639,9 @@ def landed(
     batched: set[int] | None = (
         None  # originals the batch has a commit for, read only when needed
     )
+    squash: str | None = (
+        None  # the merged batch's merge commit on the default branch, read only when needed
+    )
 
     def find(since: str, n: int) -> str:
         return run(
@@ -646,10 +649,29 @@ def landed(
             repo.root,
         ).stdout.strip()
 
+    def merge_commit() -> str:
+        """The merged batch's merge commit, short, when it is on the default branch; else ""."""
+        pr = api(f"repos/{repo.slug}/pulls/{combined}")
+        sha = (
+            pr.get("merge_commit_sha")
+            if isinstance(pr, dict) and pr.get("merged")
+            else None
+        )
+        if not sha:
+            return ""
+        on = run(
+            ["git", "merge-base", "--is-ancestor", sha, repo.ref],
+            repo.root,
+            check=False,
+        )
+        if on.returncode != 0:
+            return ""
+        return run(["git", "rev-parse", "--short", sha], repo.root).stdout.strip()
+
     for o in originals:
         n = o["number"]
         since = f"{o['main_at']}..{repo.ref}" if o.get("main_at") else repo.ref
-        sha = find(since, n)
+        sha, where = find(since, n), ""
         if not sha:
             # A squash whose message is the batch's description names no original; the batch's own commits do.
             if batched is None:
@@ -667,22 +689,9 @@ def landed(
                     )
                 }
             if n in batched:
-                # The squash's own subject ends with the batch's number; a later commit may only cite it.
-                subjects = run(
-                    [
-                        "git",
-                        "log",
-                        since,
-                        "-F",
-                        f"--grep=(#{combined})",
-                        "--format=%h %s",
-                    ],
-                    repo.root,
-                ).stdout.splitlines()
-                sha = next(
-                    (ln.split()[0] for ln in subjects if ln.endswith(f"(#{combined})")),
-                    "",
-                )
+                if squash is None:
+                    squash = merge_commit()
+                sha, where = squash, f" in #{combined}"
         if not sha:
             every = False
             out.append(f"#{n}: NOT on {repo.ref}: reopen it, with the reason")
@@ -692,7 +701,7 @@ def landed(
             "POST",
             {"body": f"Landed in #{combined} as {sha}.{FOOTER}"},
         )
-        out.append(f"#{n}: landed as {sha}")
+        out.append(f"#{n}: landed{where} as {sha}")
     return out, every
 
 

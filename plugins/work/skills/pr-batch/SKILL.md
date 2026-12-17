@@ -390,8 +390,10 @@ pr-batch landed <combined> <file>   # comments "Landed in #<combined> as <sha>."
 
 It looks only at commits made since `record` ran. With `--squash` it finds each `(#<n>)` in the one commit's
 message, which GitHub's default squash message fills with the batch's commit subjects: keep that default when
-the merge asks for a message. Where the repo squashes with the pull request's title and description instead, it
-finds the squash by the batch's own `(#<combined>)` and each original among the batch's commits.
+the merge asks for a message. Where the repo squashes with the pull request's title and description instead, so
+no `(#<n>)` is on `main`, it asks GitHub whether the batch merged: if it did, each original with a commit in the
+batch's pull request landed in the batch's merge commit, and it says "Landed in #<combined> as <sha>" with that
+commit.
 
 A dependency bot's original was left open: the bot closes it once it sees the update on `main`, often only at its
 next scheduled run, so one still open some hours later is fine to leave. Never delete its branch; the bot does.
