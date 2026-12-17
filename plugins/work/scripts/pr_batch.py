@@ -62,7 +62,9 @@ TO_VERSION = re.compile(r"\bto v?(\d+(?:\.\d+)*)\b(?!\.\d)", re.IGNORECASE)
 # api(route, method, fields) -> parsed JSON or None. Tests pass a fake.
 Api = Callable[..., object]
 # Conflicts: (path, conflicting hunks, or None when it is not a content conflict) for each file; [] is clean.
-Conflicts = list[tuple[str, int | None]]
+Conflicts = (
+    "list[tuple[str, int | None]]"  # a string: Python 3.9 cannot evaluate `int | None`
+)
 # probe(number, head sha) -> Conflicts, or UNKNOWN.
 Probe = Callable[[int, str], object]
 
