@@ -311,7 +311,7 @@ by hand.
 | `branch-prune`  | Deletes branches and worktrees whose work is merged, by the same test as `next-item merged`. Dry run by default                                  |
 | `long-loops`    | Keeps a long-running loop's finished work through a crash: whole records, saved per item, resumed by id                                          |
 | `pr`            | Opens a pull request, has a fresh reviewer agent review it against a five-item checklist, arms auto-merge, confirms it landed                    |
-| `pr-batch`      | Lands several of your open pull requests, and bots' patch and minor updates, as one, a commit each; reviews and arms it, says where each landed  |
+| `pr-batch`      | Lands several of your open pull requests, and bots' patch and minor updates, as one, a commit each; arms it at once, says where each landed      |
 | `coordinator`   | Makes one session the dispatcher: assigns items in order to sessions, subagents and cloud tasks, paces by the PR and CI queues, relays questions |
 | `add-knowledge` | Moves a memory Claude saved into the file every session reads (a repo's CLAUDE.md or the team's rules) by pull request, or marks it personal     |
 
@@ -336,7 +336,8 @@ On a Bash call the work plugin's Bash hooks (`allow-merge.py`, `review-check.py`
   `--auto`, it reads the pull request's comments once and looks for the reviewer's comment from the `pr`
   skill's step 5: one starting with the agent line, `🤖 **Agent update**` (any agent comment counts, even a status update or a review of an older commit). With
   none, or when GitHub can't be asked within a few seconds, it warns the agent; it does not stop the merge
-  (`BLOCKING` in the hook turns that on).
+  (`BLOCKING` in the hook turns that on). A `pr-batch` combined pull request (a head branch starting `batch/`) needs no review
+  comment: its originals were reviewed, and its own CI is the check.
 - **A pull request with code and no claim is refused** (`claim-check.py`, rule id `claim-before-pr`). Before
   `gh pr create` (or `gh pr new`), draft or not, it asks `next-item claimed` about the branch: the one checked
   out in the folder the command runs in (after any `cd`), or the one `--head` names. On exit 3 the call is

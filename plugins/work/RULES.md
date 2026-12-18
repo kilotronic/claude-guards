@@ -17,7 +17,7 @@ Loaded at session start. A repository's own CLAUDE.md or AGENTS.md takes precede
 - **Write the failing test first.** A refactor's test must fail against the old implementation. Cover the edges:
   empty, last, rollover.
 - **Commit each time the tests pass**, as `<type>: <imperative summary>` with a body that says why.
-- **Run the tests the change touches**; full suites run in CI.
+- **Run the tests the change touches**; full suites run in CI. A `pr-batch` batch leaves all its tests to CI.
 - **Prove a check catches a planted defect before trusting a pass.** An empty scan is a failure.
 - **A bug fix looks for siblings of its root cause.** A guard that only prevents a crash comes with a follow-up
   asking why the crash is reachable.
@@ -36,7 +36,8 @@ Loaded at session start. A repository's own CLAUDE.md or AGENTS.md takes precede
 - **A defect needs a trigger that real input or a real deploy can reach**; otherwise it is a hardening note.
 - **A finding licenses fixing that finding, not redesigning around it.** If a fix round produces new findings,
   shrink the change and file the rest.
-- **Every pull request is reviewed by a fresh agent before merging**, never by its author. The reviewer gets the
+- **Every pull request is reviewed by a fresh agent before merging**, never by its author, except a `pr-batch`
+  batch: its originals were reviewed, and its own CI is the check. The reviewer gets the
   pull request, the repository's conventions and these rules, not the author's conclusions. It cites each
   finding's premise as `path:line` or marks it reasoned, and posts its result as a pull request comment that
   starts with `🤖 **Agent update**`, which the plugin's merge check looks for. Review again only if a fix
@@ -50,7 +51,7 @@ Loaded at session start. A repository's own CLAUDE.md or AGENTS.md takes precede
   branch.
 - **A rebase runs no git hooks**: run the checks yourself afterwards.
 - **Resolving conflict text is not resolving the conflict.** Re-read each hunk for intent and run the affected
-  tests.
+  tests (a `pr-batch` batch leaves its tests to CI).
 - **One concern per pull request; never build on a branch under review.** Renames and deletions: add, switch
   callers, delete last.
 - **Open the pull request as a draft when work starts and mark it ready when it is done.** Arm auto-merge once

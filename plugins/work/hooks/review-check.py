@@ -6,7 +6,8 @@
 The `work:pr` skill's step 5 has a fresh reviewer agent post its findings as a pull request comment that starts
 with the agent line. Before `gh pr merge` (with or without `--auto`) this hook reads the pull request's comments
 once. None starts with the agent line: it warns the agent (and the person) to run step 5 first. Any agent comment
-counts, since the reviewer's has no mark of its own. GitHub can't be asked (offline, `gh` missing or failing,
+counts, since the reviewer's has no mark of its own. A batch pull request (the `work:pr-batch` skill's, on a branch
+that starts `batch/`) needs none: its originals were already reviewed, and its own CI is the check. GitHub can't be asked (offline, `gh` missing or failing,
 too slow): it warns that it could not check. Either way the merge goes ahead; set BLOCKING to refuse a merge with
 no review comment instead (a failed check still only warns). Standard library only; never fails the call.
 """
@@ -27,6 +28,8 @@ BLOCKING = False
 
 # How the reviewer's comment starts (the agent line from the `work:pr` skill's step 5).
 MARKER = "🤖 **Agent update**"
+# The head branch of a `work:pr-batch` combined pull request: it gets no fresh review.
+BATCH_PREFIX = "batch/"
 # Seconds for one GitHub lookup, and for all of them in one command; the hook's limit in hooks.json is longer.
 GH_TIMEOUT = 5
 BUDGET = 9
@@ -156,10 +159,10 @@ def merges(command: str, cwd: str | None) -> list[tuple[list[str], str | None]]:
 
 
 def fetch_pr(selector: list[str], cwd: str | None, timeout: float) -> dict | None:
-    """The pull request's comment bodies, or None when GitHub could not be asked."""
+    """The pull request's comment bodies and head branch, or None when GitHub could not be asked."""
     try:
         done = subprocess.run(
-            ["gh", "pr", "view", *selector, "--json", "comments"],
+            ["gh", "pr", "view", *selector, "--json", "comments,headRefName"],
             cwd=cwd,
             capture_output=True,
             text=True,
@@ -168,16 +171,19 @@ def fetch_pr(selector: list[str], cwd: str | None, timeout: float) -> dict | Non
         )
         if done.returncode != 0:
             return None
+        answer = json.loads(done.stdout)
         return {
-            "comments": [
-                comment["body"] for comment in json.loads(done.stdout)["comments"]
-            ]
+            "comments": [comment["body"] for comment in answer["comments"]],
+            "head": answer.get("headRefName") or "",
         }
     except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
         return None
 
 
 def has_review(pr: dict) -> bool:
+    """A review comment, or a batch pull request, which needs none."""
+    if str(pr.get("head") or "").startswith(BATCH_PREFIX):
+        return True
     return any(body.lstrip().startswith(MARKER) for body in pr["comments"])
 
 
