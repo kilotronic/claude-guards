@@ -51,7 +51,7 @@ Loaded at session start. A repository's own CLAUDE.md or AGENTS.md takes precede
   branch.
 - **A rebase runs no git hooks**: run the checks yourself afterwards.
 - **Resolving conflict text is not resolving the conflict.** Re-read each hunk for intent and run the affected
-  tests.
+  tests (a `pr-batch` batch leaves its tests to CI).
 - **One concern per pull request; never build on a branch under review.** Renames and deletions: add, switch
   callers, delete last.
 - **Open the pull request as a draft when work starts and mark it ready when it is done.** Arm auto-merge once
