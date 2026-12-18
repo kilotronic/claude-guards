@@ -30,6 +30,9 @@ already reviewed, and the batch's own CI is the check. It gets **no local test r
 Resolve the conflicts by reading each hunk for intent, push, open the batch pull request and arm auto-merge as
 soon as GitHub's head equals your pushed commit. When CI fails, fix only what its failures show (one repair,
 step 4), then re-arm. CI's own run time is not yours to spend: wait for it in the background.
+An original with no review of its own (a dependency bot's update, or one your person named) lands with CI as its
+only check too. Where the default branch requires no checks (`candidates` warns), auto-merge would land the batch
+before CI runs: there, wait for the batch's checks to pass, then arm.
 
 **The repo's own CLAUDE.md wins** over anything here: when to batch, paths never to batch, its conflict rules
 and who may merge.

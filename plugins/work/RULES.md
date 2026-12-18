@@ -17,7 +17,7 @@ Loaded at session start. A repository's own CLAUDE.md or AGENTS.md takes precede
 - **Write the failing test first.** A refactor's test must fail against the old implementation. Cover the edges:
   empty, last, rollover.
 - **Commit each time the tests pass**, as `<type>: <imperative summary>` with a body that says why.
-- **Run the tests the change touches**; full suites run in CI.
+- **Run the tests the change touches**; full suites run in CI. A `pr-batch` batch leaves all its tests to CI.
 - **Prove a check catches a planted defect before trusting a pass.** An empty scan is a failure.
 - **A bug fix looks for siblings of its root cause.** A guard that only prevents a crash comes with a follow-up
   asking why the crash is reachable.
