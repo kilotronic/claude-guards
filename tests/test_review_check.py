@@ -36,8 +36,8 @@ def bash(command: str, cwd: str = "/repo") -> dict:
     return {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": cwd}
 
 
-def pr(*bodies: str) -> dict:
-    return {"comments": list(bodies)}
+def pr(*bodies: str, head: str = "feature") -> dict:
+    return {"comments": list(bodies), "head": head}
 
 
 class Fetch:
@@ -303,6 +303,35 @@ class ReviewCheck(unittest.TestCase):
         review_check.decide(bash("gh pr merge 1"), fetch, clock=lambda: next(ticks))
         self.assertEqual(fetch.timeouts, [1])
 
+    def test_a_batch_pull_request_needs_no_review_comment(self):
+        # The `work:pr-batch` skill's combined pull request (a `batch/` branch) gets no fresh review: its
+        # originals were reviewed, and its own CI is the check.
+        for head in ("batch/2026-12-18-3-4", "batch/x"):
+            fetch = Fetch(pr(head=head))
+            self.assertIsNone(
+                review_check.decide(bash("gh pr merge 12 --auto --squash"), fetch)
+            )
+            self.assertEqual(fetch.calls, [(["12"], "/repo")])
+        with mock.patch.object(review_check, "BLOCKING", True):
+            self.assertIsNone(
+                review_check.decide(bash("gh pr merge 12"), Fetch(pr(head="batch/x")))
+            )
+        # Only a branch that starts `batch/` is a batch.
+        for head in ("feature/batch/x", "batch", "batches/x", "Batch/x", ""):
+            self.assertIn(
+                "no fresh-review comment",
+                warning(
+                    review_check.decide(bash("gh pr merge 12"), Fetch(pr(head=head)))
+                ),
+            )
+        # An answer without a head branch is checked as before.
+        self.assertIn(
+            "no fresh-review comment",
+            warning(
+                review_check.decide(bash("gh pr merge 12"), Fetch({"comments": []}))
+            ),
+        )
+
     def test_blocking_is_one_flag_and_never_blocks_on_a_failed_check(self):
         with mock.patch.object(review_check, "BLOCKING", True):
             answer = review_check.decide(bash("gh pr merge 12 --squash"), Fetch(pr()))
@@ -320,18 +349,30 @@ class ReviewCheck(unittest.TestCase):
 
 class FetchPr(unittest.TestCase):
     def test_asks_gh_for_the_comments_in_the_given_directory_with_the_given_time(self):
-        out = json.dumps({"comments": [{"body": "a"}, {"body": REVIEW}]})
+        out = json.dumps(
+            {"comments": [{"body": "a"}, {"body": REVIEW}], "headRefName": "fix/bell"}
+        )
         done = subprocess.CompletedProcess([], 0, out, "")
         with mock.patch.object(
             review_check.subprocess, "run", return_value=done
         ) as run:
             self.assertEqual(
                 review_check.fetch_pr(["12", "--repo", "o/r"], "/wt", 3.5),
-                pr("a", REVIEW),
+                pr("a", REVIEW, head="fix/bell"),
             )
         args, kwargs = run.call_args
         self.assertEqual(
-            args[0], ["gh", "pr", "view", "12", "--repo", "o/r", "--json", "comments"]
+            args[0],
+            [
+                "gh",
+                "pr",
+                "view",
+                "12",
+                "--repo",
+                "o/r",
+                "--json",
+                "comments,headRefName",
+            ],
         )
         self.assertEqual(kwargs["cwd"], "/wt")
         self.assertEqual(kwargs["timeout"], 3.5)
@@ -414,6 +455,13 @@ class AsClaudeCodeRunsIt(unittest.TestCase):
         done = self.run_hook("gh pr merge 3 --auto --squash")
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertIn("no fresh-review comment", warning(json.loads(done.stdout)))
+
+    def test_batch_pull_request_with_no_review_is_silent(self):
+        self.fake_gh(
+            'echo \'{"comments": [], "headRefName": "batch/2026-12-18-3-4"}\'\n'
+        )
+        done = self.run_hook("gh pr merge 3 --auto --squash")
+        self.assertEqual((done.returncode, done.stdout, done.stderr), (0, "", ""))
 
     def test_gh_failing_warns_could_not_check_and_exits_zero(self):
         self.fake_gh("echo 'error connecting to api.github.com' >&2\nexit 1\n")

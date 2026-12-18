@@ -3,12 +3,13 @@ name: pr-batch
 description:
   Clear a pull request backlog by putting several of your own open pull requests (default 10) into one new
   pull request, one commit per original, resolving conflicts, closing the originals once they are batched (a
-  dependency bot's is left open), having a fresh reviewer agent review the combined pull request, landing it
-  with auto-merge in the repo's merge method, then noting on each original where it landed. Batches only pull requests you opened, and
+  dependency bot's is left open), arming auto-merge in the repo's merge method as soon as it is pushed (no
+  fresh review and no local test runs: the originals were reviewed, and CI runs the tests), then noting on each
+  original where it landed. Quick: minutes, not an hour. Batches only pull requests you opened, and
   Dependabot's and Renovate's patch and minor updates, unless your person names another. One repair attempt
   on failure, then it reopens the originals and says so. Use for "batch the PR backlog", "clear the PRs",
   "combine these pull requests".
-allowed-tools: Bash(git *), Bash(gh pr *), Bash(gh run *), Bash(gh repo view*), Bash(gh api *), Bash(gh issue *), Bash(*/scripts/next-item" *), Bash(*/scripts/pr-batch" *), Agent, Skill(code-review)
+allowed-tools: Bash(git *), Bash(gh pr *), Bash(gh run *), Bash(gh repo view*), Bash(gh api *), Bash(gh issue *), Bash(*/scripts/next-item" *), Bash(*/scripts/pr-batch" *)
 ---
 
 # Batch pull requests into one
@@ -24,8 +25,14 @@ requests landing one by one means at least ten check runs; one combined pull req
 queue is long or the runners are busy; a green pull request with no conflict with `main` can just merge on its
 own.
 
-**The repo's own CLAUDE.md wins** over anything here: when to batch, paths never to batch, its conflict rules,
-its quick checks, and who may merge.
+**A batch is quick: minutes of your time, not an hour.** It gets **no fresh reviewer agent**: each original was
+already reviewed, and the batch's own CI is the check. It gets **no local test runs** either: CI runs the tests.
+Resolve the conflicts by reading each hunk for intent, push, open the batch pull request and arm auto-merge as
+soon as GitHub's head equals your pushed commit. When CI fails, fix only what its failures show (one repair,
+step 4), then re-arm. CI's own run time is not yours to spend: wait for it in the background.
+
+**The repo's own CLAUDE.md wins** over anything here: when to batch, paths never to batch, its conflict rules
+and who may merge.
 
 `main` here means the repo's default branch; use its real name where it differs.
 
@@ -74,13 +81,13 @@ when your person names them, by number.
   checked for eligibility; a number in the list whose author is someone else counts as named, and so does a
   dependency bot's major or unreadable update. Say which were
   refused and why.
-- `--dry-run`: build and check the combined branch on this machine. Push nothing, change nothing on GitHub, and
+- `--dry-run`: build the combined branch on this machine. Push nothing, change nothing on GitHub, and
   report what a real run would do.
 
 ## 0. Before you start
 
-- Follow the repo's CLAUDE.md. This skill exempts nothing: a worktree off a fresh `origin/main`, its gates and
-  the `pr` skill's review all still apply.
+- Follow the repo's CLAUDE.md: a worktree off a fresh `origin/main` still applies. A batch is exempt from the
+  `pr` skill's fresh review and from local test runs (above); the batch's CI runs the repo's gates.
 - **The merge method.** `merge_method` in `.claude/work.toml` (`squash`, `rebase` or `merge`; see the README's
   "What the repo states") when it is set. Otherwise the first of squash, rebase and merge that the repo allows:
   `gh repo view --json squashMergeAllowed,rebaseMergeAllowed,mergeCommitAllowed`. Call it `--<method>` below.
@@ -111,8 +118,8 @@ when your person names them, by number.
 - See whether CI is running at all:
   `gh run list --limit 30 --json status --jq 'group_by(.status)|map("\(.[0].status)=\(length)")'`. Queued runs
   with some `in_progress` is a backlog, and this skill helps. Everything queued for a long time with nothing in
-  progress may mean the Actions minutes or runners are out: build and check locally, and tell your person
-  before relying on CI.
+  progress may mean the Actions minutes or runners are out: tell your person before batching, since CI is the
+  batch's only check.
 
 ## 1. Pick the pull requests
 
@@ -176,7 +183,8 @@ git fetch origin
 git worktree add ../<repo>-batch-<date> -b batch/<date>-<n1>-<n2>-... origin/main
 ```
 
-Then the repo's own set-up in that worktree (its README or CLAUDE.md), so its quick checks can run.
+No set-up and no test runs in it: CI runs the tests. (Regenerating a lockfile, below, needs only the repo's own
+command for it.)
 
 **In a todo-file repo, the first commit carries the claims.** An original's claim is the mark on its entry, and
 its squash deletes the entry outright, so once the originals close no open pull request would carry the mark,
@@ -271,13 +279,12 @@ resolve with confidence (two designs that contradict): `git rebase --abort`, the
 (the abort leaves you detached on the original's head), **drop that pull request from the batch** with those
 stacked on it, and say why.
 
-**Let CI run the full suites.** No hook has seen the hunks you resolved by hand. Once the branch is built, run
-the repo's quick checks once (its linter, and a parse or compile of each changed file) on those files, or on
-every changed file when that is as quick. They take seconds and catch a broken merge before a CI round trip.
-When CI fails, read the log and fix it in a commit named for what it fixes, authored by you.
+**CI is the check; run no tests or checks locally.** Read each hunk you resolve for both sides' intent, as
+above, and push. When CI fails, read the log and fix only what it shows, in a commit named for what it fixes,
+authored by you (step 4).
 
 Fewer than 2 left at any point: stop. `--dry-run` stops here too: report the chosen pull requests, the skipped
-ones and why, each conflict and how it was resolved, and the check results. Remove the worktree and
+ones and why, and each conflict and how it was resolved. Remove the worktree and
 `git branch -D` the branch.
 
 **Claim the batch:** look once more for another session's open `batch/` pull request (step 0); none, so push the branch and open
@@ -301,9 +308,9 @@ is open, the lower number wins; if yours is the higher one, release the claim (s
 merges. Where the repo's issue rules ask for an update on the issue, say there that its work moved to the
 combined pull request.
 
-## 3. Close the originals, review it, arm it
+## 3. Close the originals, arm it
 
-**Close the originals right away**, before the review: while an original and the batch are both open, each item
+**Close the originals right away**, before arming: while an original and the batch are both open, each item
 has two claims, and `next-item` names the lower number as the holder. For each original still open with its
 recorded head SHA (it names one that merged or moved meanwhile: rebuild without it):
 
@@ -327,15 +334,11 @@ Closing also turns auto-merge off, so the comment notes whether it was on. Never
 their bases (stacked pull requests above would close, and a reopened one must be as it was). Do all of this
 before arming: an armed original that merges first makes the batch out of date.
 
-**A fresh review, as the `pr` skill's step 5 says** ([pr skill](../pr/SKILL.md#5-a-fresh-reviewer-agent-reviews-it)):
-a new general-purpose agent, not a fork, with the combined pull request's URL, the worktree path, the repo's
-review rules and the pull-request checklist, and none of your conclusions. Size the level to the conflict
-resolutions and fix commits: those are new. In its brief, list which commits are an original's squash, each with
-a link to that original's own review comment if it has one; an original without one is reviewed in full like
-any new change. Fix its findings as that step says, and if a fix is substantive, have one more fresh reviewer
-review it. Add the review line to the description.
+**No fresh review.** Don't start a reviewer agent or run the `pr` skill's step 5: the originals were reviewed,
+and the batch's CI is the check. This plugin's merge hook knows a `batch/` branch and doesn't ask for a review
+comment.
 
-**Arm auto-merge only once the head is your pushed commit**, as the `pr` skill's M1 says:
+**Arm auto-merge as soon as GitHub's head is your pushed commit**, right after the originals are closed:
 
 ```bash
 gh pr view <combined> --json headRefOid -q .headRefOid; git rev-parse HEAD   # must match
@@ -351,8 +354,7 @@ originals' authors as co-authors; its pull request keeps one commit per original
 `gh pr checks <combined> --watch --interval 60`, then look once:
 `gh pr view <combined> --json state,mergeStateStatus`. Armed is not merged. If it reads `BEHIND` (another pull
 request landed first) or conflicts, disarm (`gh pr merge <combined> --disable-auto`), `git rebase origin/main`,
-rerun the quick checks, `git push --force-with-lease`, re-arm as above and wait once more; conflicts resolved by
-hand go back through the review. At each look, read each original
+`git push --force-with-lease`, re-arm as above and wait once more. At each look, read each original
 (`gh pr view <n> --json state,headRefOid,autoMergeRequest`): reopened, re-armed, or a head that moved from the
 recorded one means its owner took it back (a dependency bot's original reads open and may move: neither counts;
 see above). Say so on the combined pull request, and leave that original out of step 5.
@@ -362,11 +364,11 @@ see above). Say so on the combined pull request, and leave that original out of 
 A failure is a required check failing, a conflict a rebase cannot clear, or about 30 minutes with no progress
 **while runners were free**. Waiting behind other queued runs is not a failure.
 
-**The one repair:** read the failing log (`gh run view <id> --log-failed`), never just the check's name. Find which
-original's commit or which resolution caused it; with one commit per original, reproduce locally and bisect by
-commit. Fix it in a commit, or rebuild without the guilty pull request (and those stacked on it) and put it back
-on its own (reopen it, as below). Disarm, push with `--force-with-lease`, re-arm once the head is the pushed
-commit, and wait again. A fix that changes behavior goes back through the review first.
+**The one repair:** read the failing log (`gh run view <id> --log-failed`), never just the check's name, and fix
+only what it shows. Find from the log which original's commit or which resolution caused it (one commit per
+original makes that plain). Fix it in a commit, or rebuild without the guilty pull request (and those stacked on
+it) and put it back on its own (reopen it, as below). Disarm, push with `--force-with-lease`, re-arm once the head
+is the pushed commit, and wait again. No review and no local test run: CI checks the fix.
 
 **Second failure: give up**, leaving things as they were:
 

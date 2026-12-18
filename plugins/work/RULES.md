@@ -36,7 +36,8 @@ Loaded at session start. A repository's own CLAUDE.md or AGENTS.md takes precede
 - **A defect needs a trigger that real input or a real deploy can reach**; otherwise it is a hardening note.
 - **A finding licenses fixing that finding, not redesigning around it.** If a fix round produces new findings,
   shrink the change and file the rest.
-- **Every pull request is reviewed by a fresh agent before merging**, never by its author. The reviewer gets the
+- **Every pull request is reviewed by a fresh agent before merging**, never by its author, except a `pr-batch`
+  batch: its originals were reviewed, and its own CI is the check. The reviewer gets the
   pull request, the repository's conventions and these rules, not the author's conclusions. It cites each
   finding's premise as `path:line` or marks it reasoned, and posts its result as a pull request comment that
   starts with `🤖 **Agent update**`, which the plugin's merge check looks for. Review again only if a fix

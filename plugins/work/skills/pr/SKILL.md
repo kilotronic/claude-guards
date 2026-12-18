@@ -186,7 +186,7 @@ gh pr view --json headRefOid -q .headRefOid; git rev-parse HEAD
 - `isDraft` true: GitHub merges no draft. Mark it ready (`gh pr ready <n>`) once its work is done, then go on.
 - The two commit ids differ: push, or find out whose commit it is, before arming.
 - No review line in the description linking a reviewer's comment on this pull request (step 5): run step 5 first.
-  Nothing merges without a fresh review. This plugin's merge hook warns at `gh pr merge` when the pull request
+  Nothing merges without a fresh review (a `pr-batch` batch excepted: see that skill). This plugin's merge hook warns at `gh pr merge` when the pull request
   has no comment starting with the agent line. Commits after the reviewed one must be only fixes for its
   findings or for a failing check, or a rebase that replays the same change; anything else goes back through
   step 5.
