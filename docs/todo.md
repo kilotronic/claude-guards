@@ -7,13 +7,13 @@ Follow-ups for this repo's plugins, top first. An entry is deleted, not ticked, 
 - **pr-batch grants every `gh api`, `gh pr` and `git` call while it runs.** Its `allowed-tools` holds
   `Bash(gh api *)`, `Bash(gh pr *)` and `Bash(git *)`, so a session running it may delete branches or rulesets,
   print the environment with `--jq env`, or merge with `--admin` without a prompt. The coordinator now runs
-  pr-batch itself. Found by the review of kilotronic/claude-guards#64 on 2026-12-06. Shape: list the exact
+  pr-batch itself. Found in review on 2026-12-06. Shape: list the exact
   commands it runs, as the `pr` skill's frontmatter does.
 
 - **The no-verify guard doesn't see the hooks path set through the environment.** `GIT_CONFIG_COUNT=1
 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null git commit -m x` and
   `git --config-env=core.hooksPath=HP commit` commit with no hooks and are allowed: `bypass()` reads only `SKIP=`
-  in the environment and `-c` in git's options. Found reviewing #53; none seen in a real session. Shape: read
+  in the environment and `-c` in git's options. Found in review; none seen in a real session. Shape: read
   `GIT_CONFIG_KEY_<n>` and `--config-env` as `-c` is read.
 
 - **The stash guard calls `git rebase --autostash` safe, but a conflict puts the changes in the shared stash.**
@@ -128,7 +128,7 @@ GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null git commit -m x` an
   through `gh api` with no `--hostname`, so a GitHub Enterprise clone is asked of github.com unless `GH_HOST` is
   set (the old `gh repo view` took the host from the remote), and an origin that is a local path
   (`/home/me/src/widgets`) is asked as `src/widgets`. Usually a 404, so claims go unchecked with a warning; if
-  github.com has a repo of that name, its pull requests are read as this repo's claims. Found reviewing #61;
+  github.com has a repo of that name, its pull requests are read as this repo's claims. Found in review;
   none seen in a real session. Shape: pass the remote's host as `--hostname` when it is a real host (not a
   loopback proxy or an SSH alias), and ask nothing for a plain path or `file://` origin (the tests' stand-in
   origin then needs a GitHub-looking URL, for example through `url.<path>.insteadOf`).
