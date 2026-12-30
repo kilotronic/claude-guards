@@ -1,0 +1,37 @@
+# Hooks for prek (https://github.com/j178/prek) or pre-commit: `prek install` sets up all three stages.
+# The denylist is read from outside the repository (see kilotronic/checks' data-leak-check README).
+default_install_hook_types: [pre-commit, commit-msg, pre-push]
+repos:
+  - repo: https://github.com/kilotronic/checks
+    rev: 7a1b75bf27983fbdc2289c57b58684bcfdfe839e # frozen: v1.3.0
+    hooks:
+      - id: data-leak-check # pre-commit: staged changes and the commit's identity
+      - id: data-leak-check-commit-msg # commit-msg: the message
+      - id: data-leak-check-pre-push # pre-push: the commits being pushed
+      - id: secret-scan # pre-commit: the staged changes
+      - id: secret-scan-push # pre-push: the commits being pushed
+      - id: ruff-format
+      - id: prettier
+      - id: shfmt
+      - id: taplo-format
+      - id: ruff-check
+      - id: shellcheck
+      - id: actionlint
+      - id: markdownlint
+      - id: yamllint
+      - id: csv-lint
+      - id: check-json
+      - id: check-yaml
+      - id: check-toml
+      - id: end-of-file-fixer
+      - id: trailing-whitespace
+      - id: mixed-line-ending
+      - id: check-merge-conflict
+      - id: pinned
+      - id: workflow-safety
+      - id: non-root
+      - id: git-identity
+        args: ["--domain=ixid.net,kilotronic.com"] # quoted: a bare comma would split the list
+        fail_fast: true
+      - id: commit-subject
+      - id: session-trailer
